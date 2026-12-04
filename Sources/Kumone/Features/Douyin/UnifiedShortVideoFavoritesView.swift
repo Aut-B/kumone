@@ -1,0 +1,380 @@
+#if os(iOS)
+import SwiftUI
+
+/// 统一收藏夹：抖音 + TikTok 一页看两边。
+///
+/// 数据 = 两个平台本地 store（`douyin.json` + `tiktok.json`）的并集，
+/// 按 `updatedAt` 倒序；WebDAV 同步仍走 `ShortVideoSyncService.synchronize()`
+/// （它本来就是双平台取并集再写回）。抓取/登录仍在各自平台的收藏页里，
+/// 这里只管浏览和播。
+///
+/// 6S 硬约束（用户定）：A 版纯文本行、不加载封面图（省内存最狠）、
+/// List 复用、无模糊/渐变/阴影等重效果，平台身份只用一个小色点。
+struct UnifiedShortVideoFavoritesView: View {
+    /// 行/页形态，留给 B（封面网格）、C（时间线分组）切换用。
+    /// 用户改口选别的版时只换这里的分支，页面骨架不动。
+    enum UnifiedFavoritesLayout: String, CaseIterable {
+        case denseList   // A：密集列表 + 平台筛选
+        case coverGrid   // B：封面网格（待用户选定后展开）
+        case timeline    // C：时间线分组（待用户选定后展开）
+    }
+
+    private enum UnifiedFilter: String, CaseIterable, Identifiable {
+        case all, douyin, tiktok
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: return "全部"
+            case .douyin: return "抖音"
+            case .tiktok: return "TikTok"
+            }
+        }
+
+        /// douyin/tiktok 档对应的平台；`all` 档不会用到。
+        var filterPlatform: ShortVideoPlatform {
+            self == .tiktok ? .tiktok : .douyin
+        }
+
+        func matches(_ video: ShortVideo) -> Bool {
+            switch self {
+            case .all: return true
+            case .douyin: return video.platformKind == .douyin
+            case .tiktok: return video.platformKind == .tiktok
+            }
+        }
+    }
+
+    private enum UnifiedSheet: String, Identifiable {
+        case syncSettings
+        var id: String { rawValue }
+    }
+
+    private enum SyncState: Equatable {
+        case idle
+        case syncing
+        case done(Date, Int)
+        case failed(String)
+    }
+
+    private static let lastSyncKey = "shortVideoUnifiedLastSyncAt"
+
+    @State private var videos: [ShortVideo] = []
+    @State private var filter: UnifiedFilter = .all
+    @State private var layout: UnifiedFavoritesLayout = .denseList
+    @State private var syncState: SyncState = .idle
+    @State private var lastSyncAt: Date?
+    @State private var activeSheet: UnifiedSheet?
+
+    private var filteredVideos: [ShortVideo] {
+        videos.filter { filter.matches($0) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                filterBar
+                ForEach(filteredVideos, id: \.key) { video in
+                    Button {
+                        play(video)
+                    } label: {
+                        UnifiedFavoriteRow(video: video, layout: layout)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("\(filteredVideos.count) 条 · 抖音 \(count(.douyin)) / TikTok \(count(.tiktok))")
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle("统一收藏")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    activeSheet = .syncSettings
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath.icloud")
+                }
+                .accessibilityLabel("收藏同步设置")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                syncStatusRow
+                HStack(spacing: 12) {
+                    Button {
+                        playAll(shuffled: false)
+                    } label: {
+                        Label("全部播放", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(filteredVideos.isEmpty)
+
+                    Button {
+                        playAll(shuffled: true)
+                    } label: {
+                        Label("随机播放", systemImage: "shuffle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(filteredVideos.isEmpty)
+                }
+            }
+            .padding(12)
+            .background(.bar)
+        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .syncSettings:
+                ShortVideoSyncSettingsView()
+            }
+        }
+        .onAppear {
+            lastSyncAt = lastSyncDate()
+            reload()
+            Task { await syncNow() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shortVideoDidSync)) { _ in
+            reload()
+        }
+    }
+
+    // MARK: - 平台筛选
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ForEach(UnifiedFilter.allCases) { f in
+                let isSelected = filter == f
+                Button {
+                    filter = f
+                } label: {
+                    Text("\(f.title) \(f == .all ? videos.count : count(f.filterPlatform))")
+                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(isSelected
+                                           ? Color.accentColor.opacity(0.16)
+                                           : Color.secondary.opacity(0.08))
+                        )
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var syncStatusRow: some View {
+        HStack(spacing: 8) {
+            switch syncState {
+            case .idle:
+                if let lastSyncAt {
+                    Text("上次同步 \(Self.monthDay(of: lastSyncAt))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("尚未同步")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            case .syncing:
+                ProgressView()
+                    .controlSize(.mini)
+                Text("正在同步…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .done(let date, let count):
+                Text("已同步 \(count) 条 · \(Self.monthDay(of: date))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .failed(let message):
+                Text("同步失败：\(message)")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                Button("重试") {
+                    Task { await syncNow() }
+                }
+                .font(.caption2)
+            }
+            Spacer(minLength: 0)
+            Button("同步") {
+                Task { await syncNow() }
+            }
+            .font(.caption2)
+            .disabled(syncState == .syncing)
+        }
+    }
+
+    // MARK: - 数据
+
+    /// 两个平台本地 store 取并集（键 `platform:id`），按 updatedAt 倒序。
+    private func reload() {
+        var seen = Set<String>()
+        var merged: [ShortVideo] = []
+        for video in ShortVideoPlatform.allCases.flatMap({ ShortVideoStore.load($0) }) {
+            if seen.insert(video.key).inserted { merged.append(video) }
+        }
+        videos = merged.sorted { $0.touch > $1.touch }
+    }
+
+    private func count(_ kind: ShortVideoPlatform) -> Int {
+        videos.filter { $0.platformKind == kind }.count
+    }
+
+    private func lastSyncDate() -> Date? {
+        let t = UserDefaults.standard.double(forKey: Self.lastSyncKey)
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    private static func monthDay(of date: Date) -> String {
+        let cal = Calendar.current
+        return String(
+            format: "%02d-%02d",
+            cal.component(.month, from: date),
+            cal.component(.day, from: date)
+        )
+    }
+
+    // MARK: - 播放（复用现有插件播放链路）
+
+    private var filteredTracks: [Track] {
+        filteredVideos.compactMap { $0.pluginItem }.map { Track(pluginItem: $0) }
+    }
+
+    private func track(for video: ShortVideo) -> Track? {
+        video.pluginItem.map { Track(pluginItem: $0) }
+    }
+
+    /// 点单条：整份筛选后的队列入队，从这条起播，后面自动连播。
+    private func play(_ video: ShortVideo) {
+        let tracks = filteredTracks
+        guard !tracks.isEmpty, let start = track(for: video) else { return }
+        PlayerService.shared.repeatMode = .all
+        PlayerService.shared.play(
+            tracks: tracks,
+            source: .plugins,
+            startAt: start,
+            context: .plugins(name: "统一收藏")
+        )
+    }
+
+    /// 全部/随机播放：随机用标准洗牌（Fisher–Yates），不碰播放器全局随机
+    /// 开关（queueOrder 是用户的全局设置，这里不该替他改）。
+    private func playAll(shuffled: Bool) {
+        var tracks = filteredTracks
+        guard !tracks.isEmpty else { return }
+        if shuffled { tracks.shuffle() }
+        PlayerService.shared.repeatMode = .all
+        PlayerService.shared.play(
+            tracks: tracks,
+            source: .plugins,
+            context: .plugins(name: "统一收藏")
+        )
+    }
+
+    // MARK: - 同步
+
+    private func syncNow() async {
+        guard syncState != .syncing else { return }
+        let config = ShortVideoSyncConfig.load()
+        guard config.isValid else {
+            syncState = .failed("未配置 WebDAV")
+            return
+        }
+        syncState = .syncing
+        do {
+            let count = try await ShortVideoSyncService.synchronize(config)
+            let date = Date()
+            UserDefaults.standard.set(date.timeIntervalSince1970, forKey: Self.lastSyncKey)
+            lastSyncAt = date
+            syncState = .done(date, count)
+            reload()
+        } catch {
+            syncState = .failed(error.localizedDescription)
+        }
+    }
+}
+
+/// 统一收藏的行。形态由 `UnifiedFavoritesLayout` 决定：
+/// A = 纯文本密集行（当前实现，6S 零封面解码）；B/C 的行形态待用户选定后
+/// 只展开对应 case，页面骨架与数据链路不动。
+struct UnifiedFavoriteRow: View {
+    let video: ShortVideo
+    let layout: UnifiedShortVideoFavoritesView.UnifiedFavoritesLayout
+
+    /// 平台小色点：抖音 #FE2C55 / TikTok #25F4EE（只点色，不整行铺色）。
+    private var platformTint: Color {
+        switch video.platformKind {
+        case .douyin: return Color(red: 0.996, green: 0.173, blue: 0.333)
+        case .tiktok: return Color(red: 0.145, green: 0.957, blue: 0.933)
+        }
+    }
+
+    var body: some View {
+        switch layout {
+        case .denseList:
+            denseRow
+        // B（封面网格）/ C（时间线分组）的行形态待用户选定后展开；
+        // 在此之前先按 A 的密集行呈现，避免 6S 上偷偷加载封面。
+        case .coverGrid, .timeline:
+            denseRow
+        }
+    }
+
+    private var denseRow: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(platformTint)
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(video.title)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("\(video.author.isEmpty ? video.platformKind.albumName : video.author) · \(Self.durationText(video.durationMS))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+
+            if let dateText = Self.monthDayText(video.updatedAt) {
+                Text(dateText)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+
+            Image(systemName: "play.circle.fill")
+                .font(.body)
+                .foregroundStyle(.tint)
+        }
+        .contentShape(Rectangle())
+        .padding(.vertical, 1)
+    }
+
+    private static func durationText(_ milliseconds: Int) -> String {
+        guard milliseconds > 0 else { return "--:--" }
+        let total = milliseconds / 1000
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private static func monthDayText(_ timestamp: Double?) -> String? {
+        guard let timestamp, timestamp > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: timestamp)
+        let cal = Calendar.current
+        return String(
+            format: "%02d-%02d",
+            cal.component(.month, from: date),
+            cal.component(.day, from: date)
+        )
+    }
+}
+#endif

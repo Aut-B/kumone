@@ -91,6 +91,7 @@ struct PluginsRootView: View {
         case newPlaylist
         #if os(iOS)
         case shortVideo(ShortVideoPlatform)
+        case unifiedShortVideo
         #endif
 
         var id: Int { hashValue }
@@ -167,6 +168,8 @@ struct PluginsRootView: View {
                 #if os(iOS)
                 case .shortVideo(let platform):
                     ShortVideoFavoritesView(platform: platform)
+                case .unifiedShortVideo:
+                    UnifiedShortVideoFavoritesView()
                 #endif
                 }
             }
@@ -234,7 +237,41 @@ struct PluginsRootView: View {
         VStack(spacing: 8) {
             shortVideoCard(.douyin)
             shortVideoCard(.tiktok)
+            unifiedShortVideoCard
         }
+    }
+
+    /// 统一收藏入口：两个平台的收藏并成一页看，抓取/登录仍在各自平台的页里。
+    private var unifiedShortVideoCard: some View {
+        Button {
+            activeSheet = .unifiedShortVideo
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "play.square.stack.fill")
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        Color(red: 0.996, green: 0.173, blue: 0.333),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("统一收藏")
+                        .font(.headline)
+                    Text("抖音 + TikTok · 一页看两边 · 全部/随机播放 · WebDAV 同步")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
     }
 
     private func shortVideoCard(_ platform: ShortVideoPlatform) -> some View {
