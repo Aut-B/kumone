@@ -326,16 +326,14 @@ final class PluginManager: ObservableObject {
                 fallback: direct,
                 capturedAt: (itemObject["updatedAt"] as? NSNumber)?.doubleValue ?? 0
             )
-            if let url = resolved.url {
-                // 按需缓存关了这个平台就不顺手落盘：在线播直链，省本地空间。
-                // 本地文件优先的分支在上面（localURL），已存的照常播。
-                if ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled {
-                    ShortVideoMediaCache.shared.cacheOne(
-                        platform: shortVideo,
-                        id: item.itemID,
-                        url: url
-                    )
-                }
+            // resolvedSource 的 url 是非 Optional（resolve 内部必兜底回直链），
+            // 不需要 binding；直接按策略决定是否顺手落盘。
+            if ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled {
+                ShortVideoMediaCache.shared.cacheOne(
+                    platform: shortVideo,
+                    id: item.itemID,
+                    url: resolved.url
+                )
             }
             return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
