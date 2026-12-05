@@ -318,27 +318,26 @@ final class PluginManager: ObservableObject {
             }
             // 网页里抄到的直链带过期签名（两小时左右），放久了、同步到别的手机
             // 都会陆续播不了。优先换成只用 video_id 的长期地址；探测不通再退回直链。
-            let resolved = await ShortVideoResolver.resolve(
+            // #388：resolved 连同 headers 一起拿——长期地址必须带 App UA 下发，
+            // 否则播放器裸用桌面 UA 会被 CDN 拒，表现为「不缓存就播不了」。
+            let resolved = await ShortVideoResolver.resolvedSource(
                 platform: shortVideo,
                 videoID: itemObject["vid"] as? String,
                 fallback: direct,
                 capturedAt: (itemObject["updatedAt"] as? NSNumber)?.doubleValue ?? 0
             )
-            if let resolved {
+            if let url = resolved.url {
                 // 按需缓存关了这个平台就不顺手落盘：在线播直链，省本地空间。
                 // 本地文件优先的分支在上面（localURL），已存的照常播。
                 if ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled {
                     ShortVideoMediaCache.shared.cacheOne(
                         platform: shortVideo,
                         id: item.itemID,
-                        url: resolved
+                        url: url
                     )
                 }
             }
-            return PluginMediaSource(url: resolved, headers: [
-                "User-Agent": shortVideo.userAgent,
-                "Referer": shortVideo.referer,
-            ])
+            return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
         // Bilibili: resolve natively FIRST. The native path (view -> cid ->
         // playurl -> audio) is proven on-device independent of the JS engine;

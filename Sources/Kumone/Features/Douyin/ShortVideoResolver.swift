@@ -46,10 +46,30 @@ enum ShortVideoResolver {
                         videoID: String?,
                         fallback: String,
                         capturedAt: Double) async -> URL? {
+        await resolvedSource(platform: platform,
+                             videoID: videoID,
+                             fallback: fallback,
+                             capturedAt: capturedAt).url
+    }
+
+    /// The resolved URL **plus the headers the player must send with it**.
+    ///
+    /// #388: probe 用 TikTok App UA 探测 `aweme/v1/play/` 长期地址（这个接口
+    /// 只认 App UA），但 resolve 只返回 URL，播放器拿到的 headers 仍是桌面
+    /// UA → 播放请求被 CDN 拒掉 →「不缓存就播不了」（缓存文件不走 CDN）。
+    /// 长期地址必须连同 App UA 一起下发；签名直链（网页 CDN）继续用桌面 UA。
+    static func resolvedSource(platform: ShortVideoPlatform,
+                               videoID: String?,
+                               fallback: String,
+                               capturedAt: Double) async -> (url: URL, headers: [String: String]) {
+        let webHeaders = [
+            "User-Agent": platform.userAgent,
+            "Referer": platform.referer,
+        ]
         if capturedAt > 0 {
             let age = Date().timeIntervalSince1970 - capturedAt
             if age >= 0, age < freshWindow {
-                return URL(string: fallback)
+                return (URL(string: fallback)!, webHeaders)
             }
         }
         let trimmed = (videoID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,17 +77,30 @@ enum ShortVideoResolver {
             let key = "\(platform.rawValue):\(trimmed)"
             if let cached = cache.get(key) {
                 // 探过且不通：直接走直链，别再等一遍。
-                return cached.isEmpty ? URL(string: fallback) : URL(string: cached)
+                return cached.isEmpty
+                    ? (URL(string: fallback)!, webHeaders)
+                    : (URL(string: cached)!, stableHeaders(platform: platform))
             }
             for candidate in stableURLs(platform: platform, videoID: trimmed) {
                 if await probe(candidate, platform: platform) {
                     cache.set(key, candidate.absoluteString)
-                    return candidate
+                    return (candidate, stableHeaders(platform: platform))
                 }
             }
             cache.set(key, "")
         }
-        return URL(string: fallback)
+        return (URL(string: fallback)!, webHeaders)
+    }
+
+    /// The long-lived `aweme/v1/play/` endpoint answers only to the TikTok
+    /// app UA; the app's own downloader already uses it for these URLs.
+    private static func stableHeaders(platform: ShortVideoPlatform) -> [String: String] {
+        switch platform {
+        case .tiktok:
+            return ["User-Agent": tiktokAppUserAgent]
+        case .douyin:
+            return ["User-Agent": platform.userAgent, "Referer": platform.referer]
+        }
     }
 
     /// TikTok 的 `aweme/v1/play/` 只认 App 的 UA，桌面 Safari 的 UA 会被直接拒掉，
