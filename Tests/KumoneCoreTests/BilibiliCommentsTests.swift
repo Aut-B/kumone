@@ -179,6 +179,39 @@ struct BilibiliCommentsTests {
         #expect(queryItems(request.url)["bvid"] == bvid)
     }
 
+    @Test func warmupFetchesAidAndWbiKeysAheadOfTheFirstPage() async throws {
+        BilibiliComments.resetAIDCacheForTesting()
+        BilibiliComments.resetWBIKeysForTesting()
+        defer { BilibiliComments.resetAIDCacheForTesting() }
+        let view = json(["code": 0, "message": "0", "data": ["aid": 13579, "bvid": "BV1warmup411c"]])
+        let ticket = json([
+            "data": [
+                "nav": [
+                    "img": "https://i0.hdslb.com/bfs/wbi/warmimg.png",
+                    "sub": "https://i0.hdslb.com/bfs/wbi/warmsub.png",
+                ],
+            ],
+        ])
+        let main = json([
+            "code": 0,
+            "data": ["replies": [], "cursor": ["is_end": true]],
+        ])
+        let session = makeSession([view, ticket, main])
+
+        await BilibiliComments.warmup(aid: nil, bvid: "BV1warmup411c", using: session)
+
+        // Warmup did the two slow round-trips: BV→aid, then the WBI keys.
+        try #require(BilibiliProtocol.requests.count == 2)
+        #expect(BilibiliProtocol.requests[0].url?.path == "/x/web-interface/view")
+        #expect(BilibiliProtocol.requests[1].url?.path.contains("GenWebTicket") == true)
+
+        // The first page afterwards is ONE signed request, nothing else.
+        let page = try await BilibiliComments.fetchPage(oid: 13579, sort: .hot, using: session)
+        try #require(BilibiliProtocol.requests.count == 3)
+        #expect(BilibiliProtocol.requests[2].url?.path == "/x/v2/reply/wbi/main")
+        #expect(page.hot.isEmpty && page.latest.isEmpty)
+    }
+
     @Test func loadsCommentsForABvidOnlyTrack() async throws {
         BilibiliComments.resetAIDCacheForTesting()
         defer { BilibiliComments.resetAIDCacheForTesting() }

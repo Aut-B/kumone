@@ -152,6 +152,9 @@ struct NowPlayingView: View {
         .task(id: player.currentTrack?.id) {
             prefetchNeteaseComments()
         }
+        .task(id: player.currentTrack?.id) {
+            warmBilibiliCommentCaches()
+        }
         #if os(iOS)
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -1436,8 +1439,7 @@ struct NowPlayingView: View {
 
     /// Bilibili keeps its own first-page requests, and a hidden comment entry
     /// means there is nothing to open.
-    private func prefetchNeteaseComments() {
-        let prefetcher = NeteaseCommentPrefetcher.shared
+    private func prefetchNeteaseComments() {        let prefetcher = NeteaseCommentPrefetcher.shared
         #if os(iOS)
         guard settings.swipeToComments else {
             prefetcher.cancelAll()
@@ -1452,6 +1454,20 @@ struct NowPlayingView: View {
             return
         }
         prefetcher.prefetch(songID: track.id)
+    }
+
+    /// B站评论首屏的 aid + WBI 密钥预热：这两步是首屏取数链路里最慢的
+    /// 两环（BV→aid 一次、ticket 签名一次），跟歌走提前做掉，用户翻到
+    /// 评论页时 20s 看门狗内就只剩一次取评论请求——否则 6S 弱网上整条
+    /// 链路超 20s，每次必吃「加载超时」（#384）。非结构化任务，换歌打断
+    /// 不了它，失败也只是留冷缓存由首屏现取兜底。
+    private func warmBilibiliCommentCaches() {
+        guard let track = commentsTrack,
+              SongCommentAvailability.source(for: track) == .bilibili else { return }
+        let aid = BilibiliComments.aid(for: track)
+        let bvid = aid == nil ? BilibiliComments.bvid(for: track) : nil
+        guard aid != nil || bvid != nil else { return }
+        Task { await BilibiliComments.warmup(aid: aid, bvid: bvid) }
     }
 
     private var regularRightColumn: some View {

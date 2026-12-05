@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Read-only Bilibili comment API. Bilibili keys a video's comment thread by
 /// its numeric aid (`oid`), while plugin items may only carry a BV id, which
@@ -31,6 +32,8 @@ enum BilibiliComments {
 
     private static let replyURL = "https://api.bilibili.com/x/v2/reply/wbi/main"
     private static let viewURL = "https://api.bilibili.com/x/web-interface/view"
+
+    private static let log = Logger(subsystem: "sb.moe.kumone", category: "comments")
 
     /// The fixed permutation table of the WBI mixin key, from
     /// bilibili-API-collect; the same 64 indexes the reference plugin uses.
@@ -121,6 +124,35 @@ enum BilibiliComments {
         aidCacheLock.lock()
         defer { aidCacheLock.unlock() }
         aidCache.removeAll()
+    }
+
+    /// Drops the day-scoped WBI keys. Tests call this together with the aid
+    /// reset so a warmup run can prove it warmed both caches.
+    static func resetWBIKeysForTesting() {
+        wbiKeysCache = nil
+    }
+
+    /// Warms the process-wide caches a first comment page needs: the numeric
+    /// aid for a BV-only track and the day-scoped WBI keys. The player calls
+    /// this when a Bilibili track becomes current, so by the time the comments
+    /// panel opens the watched first page is a single request instead of a
+    /// multi-round-trip chain that outruns the 20s watchdog on a slow A9
+    /// (#384: B站评论必超时). Best-effort: the first-page fetch resolves
+    /// whatever is still cold on demand, so failures are logged, not thrown.
+    static func warmup(aid: Int?, bvid: String?, using session: URLSession = .shared) async {
+        do {
+            if aid == nil {
+                guard let bvid, !bvid.isEmpty else { return }
+                _ = try await resolveAID(bvid: bvid, using: session)
+            }
+            let day = Calendar(identifier: .gregorian).ordinality(of: .day, in: .year, for: Date()) ?? 0
+            if wbiKeysCache?.day != day {
+                _ = try await wbiKeys(using: session)
+            }
+            log.info("bili warmup done aid=\(aid ?? -1)")
+        } catch {
+            log.info("bili warmup skipped: \(error.localizedDescription)")
+        }
     }
 
     /// One page of a video's comments, keyed by aid. A hot page fills `hot`;
