@@ -62,10 +62,13 @@ enum ShortVideoResolver {
                                videoID: String?,
                                fallback: String,
                                capturedAt: Double) async -> (url: URL, headers: [String: String]) {
-        let webHeaders = [
-            "User-Agent": platform.userAgent,
-            "Referer": platform.referer,
-        ]
+        // #388b: TikTok 网页抓下来的 playAddr 有两种形态——`tiktokv.com/aweme/v1/play/`
+        // （只认 App UA，桌面 UA 直接 403）与 CDN 签名直链（`*-webapp*.tiktok.com`，
+        // 本质不看 UA）。真机上 probe 未必都成功，一旦回退直链，桌面 UA 那条路
+        // 就又播不了。所以 TikTok 全程用 App UA（两种地址都吃），不再分「长期/直链」。
+        let webHeaders: [String: String] = platform == .tiktok
+            ? ["User-Agent": tiktokAppUserAgent, "Referer": platform.referer]
+            : ["User-Agent": platform.userAgent, "Referer": platform.referer]
         // 先看直链自己的签名过期时间，最准；取不到才退回 capturedAt 窗口。
         //
         // capturedAt 是记录写入时间（同步/补封面都会刷新它），与签名何时失效
@@ -74,12 +77,18 @@ enum ShortVideoResolver {
         if let expires = expiresAt(of: fallback) {
             // 留 5 分钟余量：解析完到真正起播还要建 AVURLAsset。
             if expires - Date().timeIntervalSince1970 > 5 * 60 {
+                ShortVideoPlaybackDiagnostics.record(
+                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:live")
                 return (URL(string: fallback)!, webHeaders)
             }
+            ShortVideoPlaybackDiagnostics.record(
+                "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:expired")
             // 已经过期：不再走「直接用直链」这条路，落到下面重新取长期地址。
         } else if capturedAt > 0 {
             let age = Date().timeIntervalSince1970 - capturedAt
             if age >= 0, age < freshWindow {
+                ShortVideoPlaybackDiagnostics.record(
+                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:fresh")
                 return (URL(string: fallback)!, webHeaders)
             }
         }
@@ -88,18 +97,34 @@ enum ShortVideoResolver {
             let key = "\(platform.rawValue):\(trimmed)"
             if let cached = cache.get(key) {
                 // 探过且不通：直接走直链，别再等一遍。
+                ShortVideoPlaybackDiagnostics.record(
+                    "resolve \(platform.rawValue) id=\(trimmed) src=\(cached.isEmpty ? "signed:probeFailCached" : "stable:cached")")
                 return cached.isEmpty
                     ? (URL(string: fallback)!, webHeaders)
                     : (URL(string: cached)!, stableHeaders(platform: platform))
             }
+            var probed = 0
             for candidate in stableURLs(platform: platform, videoID: trimmed) {
-                if await probe(candidate, platform: platform) {
+                probed += 1
+                let status = await probe(candidate, platform: platform)
+                if playable(status) {
                     cache.set(key, candidate.absoluteString)
+                    ShortVideoPlaybackDiagnostics.record(
+                        "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status!)")
                     return (candidate, stableHeaders(platform: platform))
                 }
             }
             cache.set(key, "")
+            // 全部探测失败：把「最终地址 + 最终请求头」真实探测一次，把状态码
+            // 记下来——下次真机反馈就能分清是「没找到长期地址」还是「直链本身也 403」。
+            let finalStatus = await probe(URL(string: fallback)!, platform: platform,
+                                          headers: webHeaders)
+            ShortVideoPlaybackDiagnostics.record(
+                "resolve \(platform.rawValue) id=\(trimmed) src=signed:fallback probed=\(probed) final=\(finalStatus.map(String.init) ?? "neterr")")
+            return (URL(string: fallback)!, webHeaders)
         }
+        ShortVideoPlaybackDiagnostics.record(
+            "resolve \(platform.rawValue) id=- src=signed:noVideoID")
         return (URL(string: fallback)!, webHeaders)
     }
 
@@ -169,15 +194,26 @@ enum ShortVideoResolver {
     }
 
     /// 只取两个字节确认能播，别把整段视频拉下来。
-    private static func probe(_ url: URL, platform: ShortVideoPlatform) async -> Bool {
+    ///
+    /// 返回 HTTP 状态码（探测用的就是最终要发给 CDN 的那套头）；连不上或被拒
+    /// 返回 nil —— 真假要分清，「403」和「连不上」是两回事。
+    private static func probe(_ url: URL,
+                              platform: ShortVideoPlatform,
+                              headers: [String: String]? = nil) async -> Int? {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-        request.setValue(
-            platform == .tiktok ? tiktokAppUserAgent : platform.userAgent,
-            forHTTPHeaderField: "User-Agent"
-        )
-        request.setValue(platform.referer, forHTTPHeaderField: "Referer")
+        if let headers {
+            for (field, value) in headers {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+        } else {
+            request.setValue(
+                platform == .tiktok ? tiktokAppUserAgent : platform.userAgent,
+                forHTTPHeaderField: "User-Agent"
+            )
+            request.setValue(platform.referer, forHTTPHeaderField: "Referer")
+        }
         request.timeoutInterval = 6
 
         let configuration = URLSessionConfiguration.ephemeral
@@ -188,13 +224,26 @@ enum ShortVideoResolver {
 
         do {
             let (_, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return false }
-            guard http.statusCode == 200 || http.statusCode == 206 else { return false }
+            guard let http = response as? HTTPURLResponse else { return nil }
+            // 失败也把真实状态码带出去（403/404 与「连不上」是两回事）；
+            // 是否算「能播」由调用方按 200/206 + 视频类型判定。
+            guard http.statusCode == 200 || http.statusCode == 206 else {
+                return http.statusCode
+            }
             let type = (http.mimeType ?? "").lowercased()
-            return type.isEmpty || type.contains("video") || type.contains("octet-stream")
+            guard type.isEmpty || type.contains("video") || type.contains("octet-stream") else {
+                return -http.statusCode
+            }
+            return http.statusCode
         } catch {
-            return false
+            return nil
         }
+    }
+
+    /// 探测结果是否代表「这条地址现在能播」：2xx 且内容像视频。
+    private static func playable(_ status: Int?) -> Bool {
+        guard let status else { return false }
+        return status == 200 || status == 206
     }
 }
 #endif

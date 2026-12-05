@@ -525,11 +525,28 @@ private enum FavoritesSheet: String, Identifiable {
 private struct ShortVideoLogView: View {
     let lines: [String]
     @Environment(\.dismiss) private var dismiss
+    /// 播放链路的取证行（解析用了哪种地址、发什么 UA、最终探测状态码）。
+    @State private var playback: [String] = ShortVideoPlaybackDiagnostics.snapshot
 
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("播放诊断（TikTok 不缓存播不了，看这里）")
+                        .font(.caption).bold()
+                    if playback.isEmpty {
+                        Text("还没有播放记录")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(playback.indices, id: \.self) { index in
+                        Text(playback[index])
+                            .font(.system(.caption2, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Divider().padding(.vertical, 6)
+                    Text("抓取日志")
+                        .font(.caption).bold()
                     if lines.isEmpty {
                         Text("还没有日志")
                             .font(.footnote)
@@ -546,10 +563,18 @@ private struct ShortVideoLogView: View {
             .navigationTitle("诊断日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("复制") {
+                        UIPasteboard.general.string =
+                            ("=== 播放诊断 ===\n" + playback.joined(separator: "\n")
+                             + "\n=== 抓取日志 ===\n" + lines.joined(separator: "\n"))
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
+            .onAppear { playback = ShortVideoPlaybackDiagnostics.snapshot }
         }
     }
 }
