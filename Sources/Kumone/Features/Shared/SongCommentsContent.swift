@@ -50,6 +50,12 @@ final class SongCommentsContent: ObservableObject {
     /// request rather than join it again. A panel simply reopened after being
     /// cancelled keeps waiting on the prefetch instead.
     private var refreshFirstPageOnNextLoad = false
+    /// Consecutive first-page loads that ended back at `.idle` without
+    /// producing a page (external cancels, e.g. a trigger storm cancelling
+    /// every new task). Capped so a pathological trigger loop must surface
+    /// the retryable timeout instead of spinning forever.
+    private var idleReloadStreak = 0
+    private let maxIdleReloadsBeforeFailure = 3
     private var watchdog: Task<Void, Never>?
     private var watchdogGeneration = 0
     private var nextOffset = 0
@@ -219,6 +225,21 @@ final class SongCommentsContent: ObservableObject {
             nextPage = firstPage.nextPage
             latestIDs = firstPage.latestIDs
             hasMore = firstPage.hasMore
+        }
+        // An idle outcome with nothing shown is the spinner's worst case: a
+        // trigger that reloads and gets cancelled again loops forever with no
+        // watchdog alive. Capped so it must become the retryable timeout.
+        switch outcome {
+        case .loaded:
+            idleReloadStreak = 0
+        case .idle:
+            idleReloadStreak += 1
+            if idleReloadStreak > maxIdleReloadsBeforeFailure {
+                outcome = .failed(String(localized: "评论加载超时，请重试"))
+                Self.log.error("idle reload streak \(self.idleReloadStreak) song=\(self.songID) → retryable failure")
+            }
+        default:
+            break
         }
         phase = outcome
         if outcome == .loaded {
@@ -435,6 +456,8 @@ final class SongCommentsContent: ObservableObject {
     /// Retries whatever failed last: the first page, or the next one.
     func retry() async {
         if case .failed = phase {
+            // A user-initiated retry gets a fresh cancel budget.
+            idleReloadStreak = 0
             await loadFirstPage()
         } else if loadMoreError != nil {
             await loadMore()
