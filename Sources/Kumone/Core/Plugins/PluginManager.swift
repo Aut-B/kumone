@@ -335,6 +335,12 @@ final class PluginManager: ObservableObject {
                     url: resolved.url
                 )
             }
+            // #388b 取证：把「最终交给播放器的地址与请求头」落一行证据，
+            // 真机再失败时能一眼分清是解析错了还是播放器没带上头。
+            ShortVideoPlaybackDiagnostics.record(
+                "play \(shortVideo.rawValue) id=\(item.itemID) host=\(resolved.url.host ?? "-") "
+                + "ua=\(resolved.headers["User-Agent"]?.prefix(6) ?? "-") keyCount=\(resolved.headers.count) "
+                + "cache=\(ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled ? "on" : "off")")
             return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
         // Bilibili: resolve natively FIRST. The native path (view -> cid ->
