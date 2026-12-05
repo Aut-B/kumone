@@ -123,12 +123,40 @@ enum ShortVideoCachePolicy: String {
     var isCachingEnabled: Bool { self == .cacheOnDemand }
 
     /// 没有缓存相关时的存储类，放在这里供 iOS / macOS 共用。
-    /// 默认：抖音按需缓存关，TikTok 按需缓存开。
+    ///
+    /// 两个平台现在都默认在线播（流式），缓存只在用户自己打开时做。
+    ///
+    /// TikTok 以前默认 cacheOnDemand：抓取完成就 `cacheAll` 把整个收藏夹下到
+    /// 本地。那是在「长期地址被 UA 断层堵死、只能靠缓存文件播」的时候做的
+    /// 权宜之计——现在 UA 已经随请求一起下发（resolvedSource），流式能播了，
+    /// 这个默认值就变成纯粹浪费空间：用户 36 条 TikTok 音频全部落盘，就是他
+    /// 抱怨的「必须缓存」。改成 onlineOnly 后：点开直接流式播、不落盘，
+    /// 需要离线时再手动打开缓存开关。
     static func `default`(for platform: ShortVideoPlatform) -> ShortVideoCachePolicy {
         switch platform {
-        case .douyin: return .onlineOnly
-        case .tiktok: return .cacheOnDemand
+        case .douyin, .tiktok: return .onlineOnly
         }
+    }
+
+    /// 用户是否手动改过这个平台的缓存开关。
+    ///
+    /// 老版本把 TikTok 默认写成了 cacheOnDemand 并落进 UserDefaults，
+    /// 只改 `default` 对已经装过的人无效——他们的存储里还留着旧值。
+    /// 用这个判断区分「用户自己选的」和「老版本留下的默认」，后者按新默认走。
+    static func hasUserChoice(for platform: ShortVideoPlatform) -> Bool {
+        UserDefaults.standard.object(forKey: storageKey(for: platform)) != nil
+    }
+
+    /// 迁移一次老版本留下的默认值：TikTok 的 cacheOnDemand 如果是老版本
+    /// 默认写进去的（不是用户手动开的），清掉它，回到新的在线优先默认。
+    static func migrateLegacyDefaultIfNeeded(for platform: ShortVideoPlatform) {
+        guard platform == .tiktok else { return }
+        let key = storageKey(for: platform)
+        guard let raw = UserDefaults.standard.string(forKey: key),
+              raw == ShortVideoCachePolicy.cacheOnDemand.rawValue else { return }
+        // 老版本从没让用户主动选过（保存动作只发生在 UI 的 onChange 上），
+        // 所以这里只要命中旧默认就清掉；用户真想缓存可以在界面上再打开。
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     private static func storageKey(for platform: ShortVideoPlatform) -> String {

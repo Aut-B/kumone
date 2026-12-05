@@ -124,6 +124,10 @@ struct ShortVideoFavoritesView: View {
                 }
             }
             .onAppear {
+                // 老版本把 TikTok 默认写成「抓完就全量缓存」并落进了
+                // UserDefaults，只改默认值对已装的人无效。进页面前先清掉
+                // 那个遗留值，否则用户还是「一打开就开始下载」。
+                ShortVideoCachePolicy.migrateLegacyDefaultIfNeeded(for: platform)
                 cachePolicy = ShortVideoCachePolicy.load(for: platform)
                 Task { await autoSync() }
                 // 直链两小时左右就失效，过期了自动重抓一遍（不用用户点）。

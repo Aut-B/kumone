@@ -66,7 +66,18 @@ enum ShortVideoResolver {
             "User-Agent": platform.userAgent,
             "Referer": platform.referer,
         ]
-        if capturedAt > 0 {
+        // 先看直链自己的签名过期时间，最准；取不到才退回 capturedAt 窗口。
+        //
+        // capturedAt 是记录写入时间（同步/补封面都会刷新它），与签名何时失效
+        // 无关。同步过来的条目它「看起来新鲜」，直链其实早过期了——这正是
+        // 「不缓存就播不了」的一半来源。
+        if let expires = expiresAt(of: fallback) {
+            // 留 5 分钟余量：解析完到真正起播还要建 AVURLAsset。
+            if expires - Date().timeIntervalSince1970 > 5 * 60 {
+                return (URL(string: fallback)!, webHeaders)
+            }
+            // 已经过期：不再走「直接用直链」这条路，落到下面重新取长期地址。
+        } else if capturedAt > 0 {
             let age = Date().timeIntervalSince1970 - capturedAt
             if age >= 0, age < freshWindow {
                 return (URL(string: fallback)!, webHeaders)
@@ -101,6 +112,28 @@ enum ShortVideoResolver {
         case .douyin:
             return ["User-Agent": platform.userAgent, "Referer": platform.referer]
         }
+    }
+
+    /// 直链自己的过期时间（秒级时间戳）。取不到返回 nil。
+    ///
+    /// `capturedAt` 是「这条记录最后一次写入的时间」，同步/补封面都会改它，
+    /// 跟 CDN 签名什么时候失效毫无关系：15PM 抓完同步到 6S 时它是同步那一刻，
+    /// 直链却早就过期，于是被判成「30 分钟内新鲜」直接交给播放器 → 播不了。
+    /// 现在优先看直链 query 里的 expire/x-expires，其次才退回 capturedAt。
+    static func expiresAt(of urlString: String) -> TimeInterval? {
+        guard let components = URLComponents(string: urlString),
+              let items = components.queryItems else { return nil }
+        let keys: Set<String> = ["expire", "x-expires", "Expires", "expires", "x-expire"]
+        for item in items {
+            guard let name = item.name as String?,
+                  keys.contains(name),
+                  let raw = item.value,
+                  let value = Double(raw),
+                  value > 0 else { continue }
+            // 13 位以上是毫秒，10 位是秒。
+            return value > 100_000_000_000 ? value / 1000 : value
+        }
+        return nil
     }
 
     /// TikTok 的 `aweme/v1/play/` 只认 App 的 UA，桌面 Safari 的 UA 会被直接拒掉，
