@@ -13,6 +13,14 @@ import os
 enum ShortVideoPlaybackDiagnostics {
     private static let log = Logger(subsystem: "sb.moe.kumone", category: "shortvideo")
 
+    /// 自带时间格式：`DateFormatter.shortClock` 在 Collector 里是 fileprivate，
+    /// 跨文件取不到（#389 CI 首跑编译错）。
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
     nonisolated(unsafe) private static var lines: [String] = []
     private static let lock = NSLock()
 
@@ -23,7 +31,7 @@ enum ShortVideoPlaybackDiagnostics {
     }
 
     static func record(_ line: String) {
-        let stamp = DateFormatter.shortClock.string(from: Date())
+        let stamp = clock.string(from: Date())
         let entry = "\(stamp) \(line)"
         lock.lock()
         lines.append(entry)
