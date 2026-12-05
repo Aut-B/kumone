@@ -149,10 +149,11 @@ struct NowPlayingView: View {
         .preferredColorScheme(.dark)
         // A NetEase song's comments are one request; start it with the track so
         // opening the panel can reuse the page instead of waiting on the wire.
+        // 单个 .task 承载两条评论预热线：iOS 15 对同一视图上的多个同 id
+        // .task 调度不可靠（382 转圈回归的同类雷区），385 的双 .task 在
+        // 6S 上把加载线带挂了（#386），合并成一个。
         .task(id: player.currentTrack?.id) {
             prefetchNeteaseComments()
-        }
-        .task(id: player.currentTrack?.id) {
             warmBilibiliCommentCaches()
         }
         #if os(iOS)
