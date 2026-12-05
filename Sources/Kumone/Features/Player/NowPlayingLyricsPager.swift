@@ -241,6 +241,15 @@ private struct NowPlayingCommentsPage: View {
                 await content.loadFirstPage()
             }
             .onAppear { loadIfIdle() }
+            // iOS 15 backstop (#382 regression): `.task(id:)` does not
+            // reliably restart for an off-screen TabView page there, and this
+            // page flips active inside a pager, so the flip could leave the
+            // first page idle forever with nothing to start it. An explicit
+            // isActive watcher restores the 380-style trigger that worked on
+            // the 6S; on newer iOS it is just a redundant guarded no-op.
+            .onChange(of: isActive) { active in
+                if active { loadIfIdle() }
+            }
             // A load can also end back at idle while this page stays put: a
             // song switch cancels the shared prefetch the load joined, and
             // that cancellation maps to idle (#382). Without this watcher the
