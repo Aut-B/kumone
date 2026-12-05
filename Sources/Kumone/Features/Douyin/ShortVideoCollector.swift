@@ -215,6 +215,27 @@ final class ShortVideoCollector: NSObject, ObservableObject {
 
     // MARK: - 日志
 
+    /// 收藏分组能力探测（取证用）：收藏页返回的 JSON 里到底有没有收藏夹/
+    /// 分组字段。只记字段名与体积，不记正文、不记 cookie。
+    ///
+    /// 分组（抖音「默认 / 伤感版」这类收藏夹）目前没进数据结构，#389 之前
+    /// 我也没有真机证据证明接口会下发它——这条埋点就是为了不猜。
+    private var collectionGroupingProbes = 0
+
+    private func probeCollectionGrouping(in body: String, url: String?) {
+        guard collectionGroupingProbes < 3 else { return }
+        collectionGroupingProbes += 1
+        let needleKeys = ["collection", "Collection", "folder", "Folder", "collect_list", "collection_list"]
+        let hits = needleKeys.filter { body.contains($0) }
+        var path = "-"
+        if let url, let components = URLComponents(string: url) {
+            path = components.path.isEmpty ? "-" : String(components.path.prefix(48))
+        }
+        ShortVideoPlaybackDiagnostics.record(
+            "grouping \(platform.rawValue) probe=\(collectionGroupingProbes) path=\(path) "
+            + "bytes=\(body.utf8.count) keys=[\(hits.joined(separator: ","))]")
+    }
+
     func note(_ line: String) {
         let stamp = DateFormatter.shortClock.string(from: Date())
         logLines.append("\(stamp) \(line)")
@@ -629,6 +650,7 @@ final class ShortVideoCollector: NSObject, ObservableObject {
             return
         }
         guard phase == .collecting, isOnFavoritesPage else { return }
+        probeCollectionGrouping(in: body, url: url)
         guard Self.favoriteListMarkers(for: platform).contains(where: { body.contains($0) }) else { return }
         rawCount += 1
         // 先只扫 id：整段都是本地已有的旧响应就跳过 `JSONSerialization`，
