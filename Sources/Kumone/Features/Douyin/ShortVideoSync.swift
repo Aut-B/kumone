@@ -22,11 +22,22 @@ struct ShortVideoSyncConfig: Codable, Equatable {
     private static let storageKey = "shortVideoWebdavConfig"
 
     static func load() -> ShortVideoSyncConfig {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let config = try? JSONDecoder().decode(ShortVideoSyncConfig.self, from: data) else {
-            return ShortVideoSyncConfig()
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let config = try? JSONDecoder().decode(ShortVideoSyncConfig.self, from: data),
+           config.isValid {
+            return config
         }
-        return config
+        // 收藏夹同步兜底：应用主 WebDAV 设置（插件页「WebDAV 云同步」写的
+        // `webdav.server/username/password` 三个键）。用户在主设置里配过就
+        // 直接复用，不再误报「未配置 WebDAV」（#387 真机反馈：配置存在但
+        // 收藏夹链路读的是另一个键）。主配置没有子目录概念，远端就是
+        // `<server>/ShortVideo/shortvideo.json`，与 PiliPlus 同一路径。
+        let defaults = UserDefaults.standard
+        return ShortVideoSyncConfig(
+            server: defaults.string(forKey: "webdav.server") ?? "",
+            username: defaults.string(forKey: "webdav.username") ?? "",
+            password: defaults.string(forKey: "webdav.password") ?? "",
+            directory: "")
     }
 
     func save() {

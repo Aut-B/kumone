@@ -53,6 +53,7 @@ struct UnifiedShortVideoFavoritesView: View {
 
     private enum SyncState: Equatable {
         case idle
+        case needsConfig
         case syncing
         case done(Date, Int)
         case failed(String)
@@ -182,6 +183,15 @@ struct UnifiedShortVideoFavoritesView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+            case .needsConfig:
+                // 中性提示，不刷红条：没配置不是失败，一键进配置页。
+                Text("未配置 WebDAV")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Button("去配置") {
+                    activeSheet = .syncSettings
+                }
+                .font(.caption2)
             case .syncing:
                 ProgressView()
                     .controlSize(.mini)
@@ -284,7 +294,8 @@ struct UnifiedShortVideoFavoritesView: View {
         guard syncState != .syncing else { return }
         let config = ShortVideoSyncConfig.load()
         guard config.isValid else {
-            syncState = .failed("未配置 WebDAV")
+            // 「未配置」和「连接失败」分开报：没配置是中性状态，不是错误。
+            syncState = .needsConfig
             return
         }
         syncState = .syncing

@@ -237,10 +237,14 @@ private struct NowPlayingCommentsPage: View {
                 // A quick turn away and back can find the cancelled load
                 // still running; wait for it before deciding to load again.
                 await content.waitForFirstPageToSettle()
-                guard !Task.isCancelled, content.phase == .idle else { return }
-                await content.loadFirstPage()
+                guard !Task.isCancelled else { return }
+                // Handles idle → load AND an orphaned `.loading` → clean
+                // reload; a live load is left alone.
+                await content.loadOnActivation()
             }
-            .onAppear { loadIfIdle() }
+            .onAppear {
+                Task { await content.loadOnActivation() }
+            }
             // iOS 15 backstop (#382 regression): `.task(id:)` does not
             // reliably restart for an off-screen TabView page there, and this
             // page flips active inside a pager, so the flip could leave the
@@ -248,7 +252,9 @@ private struct NowPlayingCommentsPage: View {
             // isActive watcher restores the 380-style trigger that worked on
             // the 6S; on newer iOS it is just a redundant guarded no-op.
             .onChange(of: isActive) { active in
-                if active { loadIfIdle() }
+                if active {
+                    Task { await content.loadOnActivation() }
+                }
             }
             // A load can also end back at idle while this page stays put: a
             // song switch cancels the shared prefetch the load joined, and

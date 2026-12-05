@@ -141,6 +141,9 @@ struct SongCommentsList: View {
     var onShare: ((SongComment) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @State private var sharedComment: SongComment?
+    /// Shown when a first page has been pending for far too long: converts
+    /// any invisible stuck state into a visible, user-driven recovery (#387).
+    @State private var showStuckHint = false
 
     private var canLike: Bool {
         content.supportsLikes && account.authenticatedAccountID != nil
@@ -148,18 +151,44 @@ struct SongCommentsList: View {
 
     var body: some View {
         phaseContent
+            .task(id: content.phase) {
+                showStuckHint = false
+                guard isPendingPhase else { return }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if !Task.isCancelled { showStuckHint = true }
+            }
             .sheet(item: $sharedComment) { comment in
                 CommentShareSheet(track: track, comment: comment)
             }
+    }
+
+    private var isPendingPhase: Bool {
+        switch content.phase {
+        case .idle, .loading: return true
+        default: return false
+        }
     }
 
     @ViewBuilder
     private var phaseContent: some View {
         switch content.phase {
         case .idle, .loading:
-            ProgressView()
-                .controlSize(.small)
-                .tint(.secondary)
+            VStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.secondary)
+                if showStuckHint {
+                    Text("加载比预期慢…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Button("强制重试") {
+                        showStuckHint = false
+                        Task { await content.forceReload() }
+                    }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+                }
+            }
         case .failed(let message):
             ErrorStateView(message: message) {
                 Task { await content.retry() }

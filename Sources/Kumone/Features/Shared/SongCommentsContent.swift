@@ -464,6 +464,43 @@ final class SongCommentsContent: ObservableObject {
         }
     }
 
+    /// Whether the current `.loading` still has its watchdog alive. A phase
+    /// stuck at `.loading` with no watchdog is ORPHANED: nothing will ever
+    /// resolve or time it out, which on some devices shows as an eternal
+    /// spinner (#387). Only re-activation can observe it.
+    private var hasLiveWatchdog: Bool {
+        watchdog != nil && watchdogGeneration == loadGeneration
+    }
+
+    /// Activation entry (page shown / re-shown): starts a load when idle;
+    /// recovers an orphaned `.loading` by forcing a clean reload. A genuinely
+    /// in-flight load (watchdog alive) is left alone.
+    func loadOnActivation() async {
+        switch phase {
+        case .idle:
+            await loadFirstPage()
+        case .loading:
+            guard !hasLiveWatchdog else { return }
+            Self.log.error("orphaned .loading song=\(self.songID) gen=\(self.loadGeneration) → force reload")
+            await forceReload()
+        default:
+            break
+        }
+    }
+
+    /// Cancels whatever a previous load left behind and starts fresh: stale
+    /// answers can no longer publish (generation bumped), the prefetch join
+    /// is replaced, and the cancel budget resets for this explicit reload.
+    func forceReload() async {
+        watchdog?.cancel()
+        watchdog = nil
+        loadGeneration += 1
+        refreshFirstPageOnNextLoad = true
+        idleReloadStreak = 0
+        phase = .idle
+        await loadFirstPage()
+    }
+
     func comment(id: Int) -> SongComment? {
         hot.first(where: { $0.id == id }) ?? latest.first(where: { $0.id == id })
     }
