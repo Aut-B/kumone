@@ -296,6 +296,9 @@ final class PlayerService: ObservableObject {
     /// The code the service answered with when it gave no URL, named only
     /// when the song itself shows no reason it can't be played.
     private var lastRefusalCode: Int?
+    /// 解灰（第三方音源）最后一轮全失败的原因汇总。「第三方源挂了」要说
+    /// 真话，不能再落回「VIP 专属」误导用户以为是版权拦截。
+    private var lastUnblockFailure: String?
     private static let resolveLog = Logger(subsystem: "sb.moe.kumone", category: "playback")
     private var attemptedUnblockSources: Set<AudioSourceID> = []
     private var currentUnblockSourceID: AudioSourceID?
@@ -935,6 +938,7 @@ final class PlayerService: ObservableObject {
         let allowsUnblock = SettingsManager.shared.canResolveUnblockedTracks
         let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
         lastResolveFailure = nil
+        lastUnblockFailure = nil
         lastRefusalCode = nil
 
         // A downloaded copy beats the network, and is all there is without one.
@@ -1148,7 +1152,15 @@ final class PlayerService: ObservableObject {
             excluding: attemptedUnblockSources
         )
         attemptedUnblockSources.formUnion(resolution.attemptedSources)
-        guard let unblocked = resolution.source else { return false }
+        guard let unblocked = resolution.source else {
+            // 源全空：把每个源的真实失败原因留给 toast（若这轮没人尝试，
+            // 保留上一轮的——重试场景两轮拼起来才完整）。
+            if let summary = resolution.failureSummary, !resolution.attemptedSources.isEmpty {
+                lastUnblockFailure = summary
+            }
+            return false
+        }
+        lastUnblockFailure = nil
         guard generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
         else { return false }
@@ -1174,6 +1186,7 @@ final class PlayerService: ObservableObject {
     private func handleUnplayable(_ track: Track) {
         consecutiveFailures += 1
         let reason = lastResolveFailure
+            ?? lastUnblockFailure.map { String(localized: "第三方音源不可用（\($0)）") }
             ?? track.playability(privilege: nil,
                                  isLoggedIn: AccountStore.shared.isLoggedIn,
                                  vipType: AccountStore.shared.vipType).reason

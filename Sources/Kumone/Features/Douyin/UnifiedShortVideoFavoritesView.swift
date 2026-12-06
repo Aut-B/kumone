@@ -63,13 +63,30 @@ struct UnifiedShortVideoFavoritesView: View {
 
     @State private var videos: [ShortVideo] = []
     @State private var filter: UnifiedFilter = .all
+    @State private var folderFilter: String? = nil
     @State private var layout: UnifiedFavoritesLayout = .denseList
     @State private var syncState: SyncState = .idle
     @State private var lastSyncAt: Date?
     @State private var activeSheet: UnifiedSheet?
+    // 多选批量（照音乐歌单 ImportedPlaylistDetailView 同款交互）。
+    @State private var multiSelectMode = false
+    @State private var selectedKeys: Set<String> = []
+    @State private var showDeleteConfirm = false
+
+    /// 当前平台筛选下的收藏夹名（取自现列表，出现过的才显示）。
+    private var folderNames: [String] {
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for video in videos where filter.matches(video) {
+            let name = video.folderName
+            if seen.insert(name).inserted { ordered.append(name) }
+        }
+        return ordered
+    }
 
     private var filteredVideos: [ShortVideo] {
         videos.filter { filter.matches($0) }
+            .filter { folderFilter == nil || $0.folderName == folderFilter }
     }
 
     var body: some View {
@@ -87,11 +104,23 @@ struct UnifiedShortVideoFavoritesView: View {
         List {
             Section {
                 filterBar
+                if folderNames.count > 1 {
+                    folderBar
+                }
                 ForEach(filteredVideos, id: \.key) { video in
                     Button {
-                        play(video)
+                        if multiSelectMode {
+                            toggleSelect(video.key)
+                        } else {
+                            play(video)
+                        }
                     } label: {
-                        UnifiedFavoriteRow(video: video, layout: layout)
+                        HStack(spacing: 10) {
+                            if multiSelectMode {
+                                SelectionCheckmark(isSelected: selectedKeys.contains(video.key))
+                            }
+                            UnifiedFavoriteRow(video: video, layout: layout)
+                        }
                     }
                     .buttonStyle(.plain)
                 }
@@ -103,6 +132,14 @@ struct UnifiedShortVideoFavoritesView: View {
         .navigationTitle("统一收藏")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    toggleMultiSelect()
+                } label: {
+                    Image(systemName: multiSelectMode ? "xmark.circle" : "checklist")
+                }
+                .accessibilityLabel(multiSelectMode ? "退出多选" : "多选")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     activeSheet = .syncSettings
@@ -122,25 +159,41 @@ struct UnifiedShortVideoFavoritesView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
-                syncStatusRow
-                HStack(spacing: 12) {
-                    Button {
-                        playAll(shuffled: false)
-                    } label: {
-                        Label("全部播放", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(filteredVideos.isEmpty)
+                if multiSelectMode {
+                    PlaylistSelectionSummaryBar(
+                        selectedCount: selectedKeys.count,
+                        totalCount: filteredVideos.count,
+                        onToggleAll: toggleSelectAll
+                    )
+                    PlaylistSelectionActionBar(
+                        selectedCount: selectedKeys.count,
+                        onCollect: {},
+                        onPlayNext: playSelectedNext,
+                        onQueueEnd: queueSelectedAtEnd,
+                        onCache: cacheSelected,
+                        onDelete: { showDeleteConfirm = true }
+                    )
+                } else {
+                    syncStatusRow
+                    HStack(spacing: 12) {
+                        Button {
+                            playAll(shuffled: false)
+                        } label: {
+                            Label("全部播放", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(filteredVideos.isEmpty)
 
-                    Button {
-                        playAll(shuffled: true)
-                    } label: {
-                        Label("随机播放", systemImage: "shuffle")
-                            .frame(maxWidth: .infinity)
+                        Button {
+                            playAll(shuffled: true)
+                        } label: {
+                            Label("随机播放", systemImage: "shuffle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(filteredVideos.isEmpty)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(filteredVideos.isEmpty)
                 }
             }
             .padding(12)
@@ -153,6 +206,16 @@ struct UnifiedShortVideoFavoritesView: View {
             case .diagnostics:
                 ShortVideoDiagnosticsExportView()
             }
+        }
+        .confirmationDialog(
+            "删除 \(selectedKeys.count) 条？删除会同步到云端，另一台设备同步后也会移除。",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                deleteSelected()
+            }
+            Button("取消", role: .cancel) {}
         }
         .onAppear {
             lastSyncAt = lastSyncDate()
@@ -174,6 +237,8 @@ struct UnifiedShortVideoFavoritesView: View {
                 let isSelected = filter == f
                 Button {
                     filter = f
+                    // 平台切换后收藏夹集合会变，当前选中的分组可能不存在了。
+                    folderFilter = nil
                 } label: {
                     Text("\(f.title) \(f == .all ? videos.count : count(f.filterPlatform))")
                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
@@ -189,6 +254,35 @@ struct UnifiedShortVideoFavoritesView: View {
                 .buttonStyle(.plain)
             }
             Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// 收藏夹分组 chips：只在列表里真的出现多个分组时才显示。
+    /// 轻量文本 chip，同平台筛选条样式；6S 不加任何重效果。
+    private var folderBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(folderNames, id: \.self) { name in
+                    let isSelected = folderFilter == name
+                    Button {
+                        folderFilter = isSelected ? nil : name
+                    } label: {
+                        Text("\(name) \(videos.filter { filter.matches($0) && $0.folderName == name }.count)")
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(isSelected
+                                               ? Color.accentColor.opacity(0.16)
+                                               : Color.secondary.opacity(0.08))
+                            )
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 1)
         }
         .padding(.vertical, 2)
     }
@@ -309,6 +403,105 @@ struct UnifiedShortVideoFavoritesView: View {
             source: .plugins,
             context: .plugins(name: "统一收藏")
         )
+    }
+
+    // MARK: - 多选批量（照音乐歌单同款）
+
+    private func toggleMultiSelect() {
+        multiSelectMode.toggle()
+        selectedKeys.removeAll()
+    }
+
+    private func toggleSelect(_ key: String) {
+        if selectedKeys.contains(key) {
+            selectedKeys.remove(key)
+        } else {
+            selectedKeys.insert(key)
+        }
+    }
+
+    private func toggleSelectAll() {
+        let keys = Set(filteredVideos.map(\.key))
+        if selectedKeys.count == keys.count && !keys.isEmpty {
+            selectedKeys.removeAll()
+        } else {
+            selectedKeys = keys
+        }
+    }
+
+    /// 批量操作四样之二：下一首播放 / 排到队尾，直接复用 PlayerService 现成 API。
+    private func playSelectedNext() {
+        let tracks = selectedTracks
+        guard !tracks.isEmpty else { return }
+        PlayerService.shared.addToPlayNext(tracks)
+        selectedKeys.removeAll()
+        multiSelectMode = false
+    }
+
+    private func queueSelectedAtEnd() {
+        let tracks = selectedTracks
+        guard !tracks.isEmpty else { return }
+        PlayerService.shared.addToQueueEnd(tracks)
+        selectedKeys.removeAll()
+        multiSelectMode = false
+    }
+
+    /// 批量缓存：逐条把播放地址交给 ShortVideoMediaCache（已存在/在下的自动跳过）。
+    /// 不阻塞 UI，完成与否在旧收藏页的缓存日志里可查。
+    private func cacheSelected() {
+        let targets = filteredVideos.filter { selectedKeys.contains($0.key) }
+        guard !targets.isEmpty else { return }
+        var queued = 0
+        for video in targets {
+            guard let url = URL(string: video.playURL), !video.playURL.isEmpty else { continue }
+            ShortVideoMediaCache.shared.cacheOne(platform: video.platformKind, id: video.id, url: url)
+            queued += 1
+        }
+        ToastCenter.shared.show("已加入缓存队列 \(queued) 条")
+        selectedKeys.removeAll()
+        multiSelectMode = false
+    }
+
+    /// 批量删除：先写本地两个平台 store，再立即用删除后的列表 upload 覆盖远端——
+    /// 防止下一次 synchronize() 的 merge 把远端旧条目复活回来。
+    private func deleteSelected() {
+        let doomed = Set(selectedKeys)
+        var removed = 0
+        for platform in ShortVideoPlatform.allCases {
+            var list = ShortVideoStore.load(platform)
+            let before = list.count
+            list.removeAll { doomed.contains($0.key) }
+            removed += before - list.count
+            ShortVideoStore.save(list, for: platform)
+        }
+        selectedKeys.removeAll()
+        multiSelectMode = false
+        reload()
+        ToastCenter.shared.show("已删除 \(removed) 条，正在同步云端…")
+        Task { await pushAfterDelete() }
+    }
+
+    /// 删除后的云端覆盖：直接以本地现状为准上传，不走 merge。
+    /// 上传失败不打断（本地已删成，下次同步 merge 时远端比本地多出的条目
+    /// 会回来——所以失败时要明确提示重试）。
+    private func pushAfterDelete() async {
+        let config = ShortVideoSyncConfig.load()
+        guard config.isValid else { return }
+        let local = ShortVideoPlatform.allCases.flatMap { ShortVideoStore.load($0) }
+        var document = ShortVideoSyncDocument()
+        document.items = local
+        document.updatedAt = Date().timeIntervalSince1970
+        do {
+            try await ShortVideoSyncService.upload(document, config: config)
+        } catch {
+            await MainActor.run {
+                ToastCenter.shared.show("云端同步失败：\(error.localizedDescription)，重试请点同步")
+            }
+        }
+    }
+
+    private var selectedTracks: [Track] {
+        videos.filter { selectedKeys.contains($0.key) }.compactMap { $0.pluginItem }.map { Track(pluginItem: $0) }
     }
 
     // MARK: - 同步

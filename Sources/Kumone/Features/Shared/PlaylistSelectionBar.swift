@@ -32,10 +32,12 @@ struct PlaylistSelectionSummaryBar: View {
     }
 }
 
-/// The batch action bar: 下一首播放 / 排到队尾 / 下载 / 换源 / 添加到歌单 / 删除.
+/// The batch action bar: 下一首播放 / 排到队尾 / 下载 / 换源 / 添加到歌单 / 缓存 / 删除.
 ///
-/// Download and source switching are opt-in: callers pass `onDownload` or
-/// `onSwitchSource`; callers without them simply omit the button.
+/// Download, source switching and caching are opt-in: callers pass `onDownload`,
+/// `onSwitchSource` or `onCache`; callers without them simply omit the button.
+/// "添加到歌单" is also opt-in (`onCollect`): short-video lists already live in
+/// a favorites folder, so they pass nil instead of an action.
 struct PlaylistSelectionActionBar: View {
     let selectedCount: Int
     var canDelete = true
@@ -49,10 +51,13 @@ struct PlaylistSelectionActionBar: View {
     /// Switch the selected plugin tracks to another source. Optional so only
     /// callers that can write playlist entries expose the action.
     var onSwitchSource: (() -> Void)? = nil
+    /// Cache the selection locally (short videos). Optional.
+    var onCache: (() -> Void)? = nil
     /// Extra disabled state for the download button (e.g. a request is already
     /// awaiting the metered-network gate). Ignored when `onDownload` is nil.
     var downloadDisabled = false
-    let onCollect: () -> Void
+    /// Add the selection to a playlist. Optional: short-video lists omit it.
+    var onCollect: (() -> Void)? = nil
     let onDelete: () -> Void
 
     var body: some View {
@@ -88,12 +93,22 @@ struct PlaylistSelectionActionBar: View {
                     action: onSwitchSource
                 )
             }
-            actionButton(
-                icon: "folder.badge.plus",
-                label: "添加到歌单",
-                tint: .primary,
-                action: onCollect
-            )
+            if let onCollect {
+                actionButton(
+                    icon: "folder.badge.plus",
+                    label: "添加到歌单",
+                    tint: .primary,
+                    action: onCollect
+                )
+            }
+            if let onCache {
+                actionButton(
+                    icon: "arrow.down.to.line.compact",
+                    label: "缓存",
+                    tint: .primary,
+                    action: onCache
+                )
+            }
             if canDelete {
                 actionButton(
                     icon: "trash",
@@ -138,8 +153,9 @@ struct PlaylistSelectionBar: View {
     var onQueueEnd: (() -> Void)? = nil
     var onDownload: (() -> Void)? = nil
     var onSwitchSource: (() -> Void)? = nil
+    var onCache: (() -> Void)? = nil
     var downloadDisabled = false
-    let onCollect: () -> Void
+    var onCollect: (() -> Void)? = nil
     let onDelete: () -> Void
 
     var body: some View {
@@ -157,6 +173,7 @@ struct PlaylistSelectionBar: View {
                 onQueueEnd: onQueueEnd,
                 onDownload: onDownload,
                 onSwitchSource: onSwitchSource,
+                onCache: onCache,
                 downloadDisabled: downloadDisabled,
                 onCollect: onCollect,
                 onDelete: onDelete

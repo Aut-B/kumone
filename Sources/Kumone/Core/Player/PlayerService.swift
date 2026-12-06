@@ -323,6 +323,8 @@ final class PlayerService: ObservableObject {
     /// Why the last playback URL request failed, when it failed in transit
     /// or the service refused it, rather than answering with no URL.
     private var lastResolveFailure: String?
+    /// 解灰（第三方音源）最后一轮全失败的原因汇总，toast 说真话用。
+    private var lastUnblockFailure: String?
     private static let resolveLog = Logger(subsystem: "sb.moe.kumone", category: "playback")
     private var scrobbled = false
     private var startScrobbled = false
@@ -1080,6 +1082,7 @@ final class PlayerService: ObservableObject {
     private func resolveSource(for track: Track) async -> ResolvedSource? {
         let quality = SettingsManager.shared.audioQuality.rawValue
         lastResolveFailure = nil
+        lastUnblockFailure = nil
         guard !Task.isCancelled else { return nil }
         var data: SongURLData?
         do {
@@ -1115,7 +1118,14 @@ final class PlayerService: ObservableObject {
                 url = unblocked.url
                 unblock = unblocked.displayName
                 data = nil
+            } else if let summary = resolution.failureSummary, !resolution.attemptedSources.isEmpty {
+                // 源全空：留给 toast 说真话，不再落回「VIP 专属」误导。
+                lastUnblockFailure = summary
+            } else {
+                lastUnblockFailure = nil
             }
+        } else {
+            lastUnblockFailure = nil
         }
         guard !Task.isCancelled, let url else { return nil }
         let ext = url.pathExtension.isEmpty ? "mp3" : url.pathExtension.lowercased()
@@ -1154,9 +1164,11 @@ final class PlayerService: ObservableObject {
 
         guard let resolved else {
             consecutiveFailures += 1
-            let reason = lastResolveFailure ?? track.playability(privilege: nil,
-                                                                 isLoggedIn: AccountStore.shared.isLoggedIn,
-                                                                 vipType: AccountStore.shared.vipType).reason
+            let reason = lastResolveFailure
+                ?? lastUnblockFailure.map { String(localized: "第三方音源不可用（\($0)）") }
+                ?? track.playability(privilege: nil,
+                                    isLoggedIn: AccountStore.shared.isLoggedIn,
+                                    vipType: AccountStore.shared.vipType).reason
             ToastCenter.shared.show(String(localized: "《\(track.name)》无法播放\(reason.map { "：\($0)" } ?? "")"))
             guard isPlaying else { return }
             if consecutiveFailures < 5 {

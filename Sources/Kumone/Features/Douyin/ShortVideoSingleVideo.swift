@@ -14,6 +14,12 @@ struct ShortVideo: Identifiable, Hashable, Codable {
     /// 不带过期签名，同步到别的手机、或者放几个小时之后都还能播。
     var videoID: String? = nil
     var updatedAt: Double?
+    /// 来源收藏夹（抖音「默认 / 伤感版」这类分组）。nil = 未知/默认收藏夹；
+    /// Codable optional，旧同步文档与旧本地缓存不带这个字段也能解。
+    var folder: String? = nil
+
+    /// 分组筛选用的显示名：nil 归入「默认」。
+    var folderName: String { folder?.isEmpty == false ? folder! : "默认" }
 
     /// 跨 App 的唯一键（不同平台的数字 id 会撞）。
     var key: String { "\(platform):\(id)" }
@@ -138,6 +144,7 @@ enum ShortVideoParser {
         var durationMS = 0
         var cover: String?
         var videoID: String?
+        var folder: String?
 
         switch platform {
         case .douyin:
@@ -145,6 +152,9 @@ enum ShortVideoParser {
             videoID = uri(in: video)
             durationMS = number(video["duration"]) ?? 0
             cover = firstURL(in: video, keys: ["cover", "origin_cover", "dynamic_cover"])
+            // 分组挂点 A：接口若直接在条目上带收藏夹名，从这里提。
+            // 键名取自 389 探测埋点的 needleKeys；没有就落 nil（默认）。
+            folder = folderName(in: item)
         case .tiktok:
             playURL = tiktokPlayURL(video)
             videoID = string(video["id"]) ?? string(video["videoID"])
@@ -152,6 +162,7 @@ enum ShortVideoParser {
             durationMS = (number(video["duration"]) ?? 0) * 1000
             cover = string(video["cover"]) ?? string(video["originCover"])
                 ?? firstURL(in: video, keys: ["cover", "origin_cover"])
+            folder = folderName(in: item)
         }
 
         guard let playURL, !playURL.isEmpty else { return nil }
@@ -166,8 +177,20 @@ enum ShortVideoParser {
             durationMS: durationMS,
             playURL: playURL,
             videoID: videoID,
-            updatedAt: Date().timeIntervalSince1970
+            updatedAt: Date().timeIntervalSince1970,
+            folder: folder
         )
+    }
+
+    /// 分组名提取：条目 JSON 上可能直接带收藏夹字段的候选键。
+    /// 全部 miss 时返回 nil（归「默认」）。B/C 路（抓取时按当前收藏夹上下文
+    /// 标记）落在 Collector 侧，不改这里。
+    private static func folderName(in item: [String: Any]) -> String? {
+        for key in ["collect_name", "collection_name", "folder_name", "collectName",
+                    "collectionName", "folderName"] {
+            if let name = string(item[key]), !name.isEmpty { return name }
+        }
+        return nil
     }
 
     /// 抖音的 `video.play_addr.uri`，形如 `v0300fg10000cj2m3k3c77u7v6k0`。
