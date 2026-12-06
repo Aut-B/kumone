@@ -342,8 +342,8 @@ final class PluginManager: ObservableObject {
             ShortVideoPlaybackDiagnostics.record(
                 "play \(shortVideo.rawValue) id=\(item.itemID) host=\(resolved.url.host ?? "-") "
                 + "uaKind=\(shortVideo == .tiktok ? "app" : "web") ua=\(resolved.headers["User-Agent"]?.prefix(6) ?? "-") "
-                + "keyCount=\(resolved.headers.count) hdrs=[\(pluginHeaderKeys(resolved.headers))] "
-                + "cookieLen=\(pluginCookieLength(resolved.headers)) "
+                + "keyCount=\(resolved.headers.count) hdrs=[\(Self.pluginHeaderKeys(resolved.headers))] "
+                + "cookieLen=\(Self.pluginCookieLength(resolved.headers)) "
                 + "cache=\(ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled ? "on" : "off")")
             return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
