@@ -47,7 +47,7 @@ struct UnifiedShortVideoFavoritesView: View {
     }
 
     private enum UnifiedSheet: String, Identifiable {
-        case syncSettings
+        case syncSettings, diagnostics
         var id: String { rawValue }
     }
 
@@ -100,6 +100,14 @@ struct UnifiedShortVideoFavoritesView: View {
                 }
                 .accessibilityLabel("收藏同步设置")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    activeSheet = .diagnostics
+                } label: {
+                    Image(systemName: "doc.text.magnifyingglass")
+                }
+                .accessibilityLabel("诊断日志")
+            }
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
@@ -131,6 +139,8 @@ struct UnifiedShortVideoFavoritesView: View {
             switch sheet {
             case .syncSettings:
                 ShortVideoSyncSettingsView()
+            case .diagnostics:
+                ShortVideoDiagnosticsExportView()
             }
         }
         .onAppear {
@@ -387,5 +397,149 @@ struct UnifiedFavoriteRow: View {
             cal.component(.day, from: date)
         )
     }
+}
+
+/// 统一收藏页的「诊断日志」导出页（PiliPlus 式诊断包）。
+///
+/// 一次装包拿到全部取证，不再让用户复制粘贴半截文本：
+/// 顶部固定环境快照（App 版本/build/机型/系统——播放问题里 UA 和系统版本
+/// 经常是决定因素），中部播放诊断（解析来源/UA/最终状态码/分组探测），
+/// 「导出诊断包」生成一个 txt 弹系统分享面板，可直接发 TG 群；「复制文本」
+/// 兜底给不便发文件的场景。诊断数据只存元数据（最近 60 条），无 cookie 无正文。
+struct ShortVideoDiagnosticsExportView: View {
+    @Environment(\.dismiss) private var dismiss
+    /// 播放链路取证行（解析来源/UA/最终状态码）+ 分组探测行。
+    @State private var playback: [String] = ShortVideoPlaybackDiagnostics.snapshot
+    /// 导出的 txt 写到临时目录后，交给 UIActivityViewController 分享。
+    @State private var exportURL: URL?
+    @State private var showingShare = false
+    @State private var copied = false
+
+    private var reportText: String {
+        """
+        === Kumone 播放诊断包 ===
+        App: \(Self.appVersion) (build \(Self.buildNumber))
+        设备: \(Self.deviceModel) / iOS \(Self.osVersion)
+        导出时间: \(Self.exportStamp)
+        收藏条数: 抖音 \(Self.storeCount(.douyin)) + TikTok \(Self.storeCount(.tiktok))
+
+        === 播放诊断 ===
+        \(playback.isEmpty ? "（无记录——先播一条 TikTok 5 秒再回来导出）" : playback.joined(separator: "\n"))
+        """
+    }
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("环境信息")
+                        .font(.caption).bold()
+                    Text("App \(Self.appVersion) build \(Self.buildNumber) · \(Self.deviceModel) · iOS \(Self.osVersion)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                    Text("收藏：抖音 \(Self.storeCount(.douyin)) 条 + TikTok \(Self.storeCount(.tiktok)) 条")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    Divider().padding(.vertical, 4)
+                    Text("播放诊断（TikTok 不缓存播不了，看这里）")
+                        .font(.caption).bold()
+                    if playback.isEmpty {
+                        Text("还没有播放记录：回列表播一条没缓存过的 TikTok（5 秒即可），再回来导出。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(playback.indices, id: \.self) { index in
+                        Text(playback[index])
+                            .font(.system(.caption2, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(14)
+            }
+            .navigationTitle("诊断日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("复制文本") {
+                        UIPasteboard.general.string = reportText
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("导出诊断包") { exportPackage() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { playback = ShortVideoPlaybackDiagnostics.snapshot }
+            .sheet(isPresented: $showingShare) {
+                if let exportURL {
+                    ActivityView(activityItems: [exportURL])
+                }
+            }
+        }
+    }
+
+    /// 写临时 txt（文件名带 build 号，群里一眼认出版本），弹分享面板。
+    private func exportPackage() {
+        playback = ShortVideoPlaybackDiagnostics.snapshot
+        let dir = FileManager.default.temporaryDirectory
+        let fileURL = dir.appendingPathComponent("kumone-diag-\(Self.buildNumber)-\(Self.exportStamp).txt")
+        do {
+            try reportText.write(to: fileURL, atomically: true, encoding: .utf8)
+            exportURL = fileURL
+            showingShare = true
+        } catch {
+            UIPasteboard.general.string = reportText
+            copied = true
+        }
+    }
+
+    // MARK: - 环境快照
+
+    private static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    private static var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    }
+
+    private static var deviceModel: String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        return withUnsafeBytes(of: &systemInfo.machine) { raw in
+            String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
+        }
+    }
+
+    private static var osVersion: String {
+        "\(UIDevice.current.systemVersion)"
+    }
+
+    private static var exportStamp: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMdd-HHmmss"
+        return formatter.string(from: Date())
+    }
+
+    private static func storeCount(_ platform: ShortVideoPlatform) -> Int {
+        ShortVideoStore.load(platform).count
+    }
+}
+
+/// iOS15 兼容的分享面板包装（ShareLink 是 iOS16+，这里不用）。
+struct ActivityView: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 #endif
