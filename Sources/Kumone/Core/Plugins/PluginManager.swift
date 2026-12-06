@@ -337,9 +337,13 @@ final class PluginManager: ObservableObject {
             }
             // #388b 取证：把「最终交给播放器的地址与请求头」落一行证据，
             // 真机再失败时能一眼分清是解析错了还是播放器没带上头。
+            // 391 补强：ua= 改成 uaKind（app|web）+ 前 6 位，并补 hdrs 键名清单
+            // 与 cookieLen，与 resolve 行同款（键名短化，只记不记值）。
             ShortVideoPlaybackDiagnostics.record(
                 "play \(shortVideo.rawValue) id=\(item.itemID) host=\(resolved.url.host ?? "-") "
-                + "ua=\(resolved.headers["User-Agent"]?.prefix(6) ?? "-") keyCount=\(resolved.headers.count) "
+                + "uaKind=\(shortVideo == .tiktok ? "app" : "web") ua=\(resolved.headers["User-Agent"]?.prefix(6) ?? "-") "
+                + "keyCount=\(resolved.headers.count) hdrs=[\(pluginHeaderKeys(resolved.headers))] "
+                + "cookieLen=\(pluginCookieLength(resolved.headers)) "
                 + "cache=\(ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled ? "on" : "off")")
             return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
@@ -388,6 +392,25 @@ final class PluginManager: ObservableObject {
         return PluginMediaSource(
             url: nil, headers: nil,
             failureReason: String(localized: "插件未能取得播放地址"))
+    }
+
+    // MARK: - 391 诊断 helper：headers 键名清单与 Cookie 长度（与 Resolver 同款）
+
+    /// headers 键名清单（短名），不记值——用来区分「UA 问题」和「头不全问题」。
+    private static func pluginHeaderKeys(_ headers: [String: String]) -> String {
+        headers.keys.map { field in
+            switch field.lowercased() {
+            case "user-agent": return "UA"
+            case "referer": return "Referer"
+            case "cookie": return "Cookie"
+            default: return field
+            }
+        }.sorted().joined(separator: ",")
+    }
+
+    /// Cookie 头的长度；没有 Cookie 返回 0。
+    private static func pluginCookieLength(_ headers: [String: String]) -> Int {
+        headers.first(where: { $0.key.lowercased() == "cookie" })?.value.count ?? 0
     }
 
     /// Native Netease resolution: eapi songURL (valid levels) then unblock.

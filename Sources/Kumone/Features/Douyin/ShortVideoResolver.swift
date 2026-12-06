@@ -78,17 +78,17 @@ enum ShortVideoResolver {
             // 留 5 分钟余量：解析完到真正起播还要建 AVURLAsset。
             if expires - Date().timeIntervalSince1970 > 5 * 60 {
                 ShortVideoPlaybackDiagnostics.record(
-                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:live")
+                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:live ua=\(uaKind(platform))")
                 return (URL(string: fallback)!, webHeaders)
             }
             ShortVideoPlaybackDiagnostics.record(
-                "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:expired")
+                "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:expired ua=\(uaKind(platform))")
             // 已经过期：不再走「直接用直链」这条路，落到下面重新取长期地址。
         } else if capturedAt > 0 {
             let age = Date().timeIntervalSince1970 - capturedAt
             if age >= 0, age < freshWindow {
                 ShortVideoPlaybackDiagnostics.record(
-                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:fresh")
+                    "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:fresh ua=\(uaKind(platform))")
                 return (URL(string: fallback)!, webHeaders)
             }
         }
@@ -98,7 +98,7 @@ enum ShortVideoResolver {
             if let cached = cache.get(key) {
                 // 探过且不通：直接走直链，别再等一遍。
                 ShortVideoPlaybackDiagnostics.record(
-                    "resolve \(platform.rawValue) id=\(trimmed) src=\(cached.isEmpty ? "signed:probeFailCached" : "stable:cached")")
+                    "resolve \(platform.rawValue) id=\(trimmed) src=\(cached.isEmpty ? "signed:probeFailCached" : "stable:cached") ua=\(uaKind(platform))")
                 return cached.isEmpty
                     ? (URL(string: fallback)!, webHeaders)
                     : (URL(string: cached)!, stableHeaders(platform: platform))
@@ -107,10 +107,14 @@ enum ShortVideoResolver {
             for candidate in stableURLs(platform: platform, videoID: trimmed) {
                 probed += 1
                 let status = await probe(candidate, platform: platform)
+                // 391 补强：每个候选都落一行（成败都记），对照 PiliPlus 186
+                // 的七级逐一状态码——没有它，「403」分不清是拒 UA 还是拒签名链。
+                ShortVideoPlaybackDiagnostics.record(
+                    "probe \(platform.rawValue) id=\(trimmed) host=\(candidate.host ?? "-") status=\(status.map(String.init) ?? "neterr")")
                 if playable(status) {
                     cache.set(key, candidate.absoluteString)
                     ShortVideoPlaybackDiagnostics.record(
-                        "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status!)")
+                        "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status!) ua=\(uaKind(platform))")
                     return (candidate, stableHeaders(platform: platform))
                 }
             }
@@ -119,13 +123,39 @@ enum ShortVideoResolver {
             // 记下来——下次真机反馈就能分清是「没找到长期地址」还是「直链本身也 403」。
             let finalStatus = await probe(URL(string: fallback)!, platform: platform,
                                           headers: webHeaders)
+            // 391 补强：失败行带 uaKind + headers 键名清单 + Cookie 长度
+            // （只记键名与长度，不记值）——区分「UA 问题」和「头不全问题」。
             ShortVideoPlaybackDiagnostics.record(
-                "resolve \(platform.rawValue) id=\(trimmed) src=signed:fallback probed=\(probed) final=\(finalStatus.map(String.init) ?? "neterr")")
+                "resolve \(platform.rawValue) id=\(trimmed) src=signed:fallback probed=\(probed) "
+                + "final=\(finalStatus.map(String.init) ?? "neterr") ua=\(uaKind(platform)) "
+                + "hdrs=[\(Self.headerKeys(webHeaders))] cookieLen=\(Self.cookieLength(webHeaders))")
             return (URL(string: fallback)!, webHeaders)
         }
         ShortVideoPlaybackDiagnostics.record(
-            "resolve \(platform.rawValue) id=- src=signed:noVideoID")
+            "resolve \(platform.rawValue) id=- src=signed:noVideoID ua=\(uaKind(platform))")
         return (URL(string: fallback)!, webHeaders)
+    }
+
+    /// `app` / `web`，写进诊断行一眼可核 UA 是否对着发。
+    private static func uaKind(_ platform: ShortVideoPlatform) -> String {
+        platform == .tiktok ? "app" : "web"
+    }
+
+    /// headers 键名清单（短名），不记值。
+    private static func headerKeys(_ headers: [String: String]) -> String {
+        headers.keys.map { field in
+            switch field.lowercased() {
+            case "user-agent": return "UA"
+            case "referer": return "Referer"
+            case "cookie": return "Cookie"
+            default: return field
+            }
+        }.sorted().joined(separator: ",")
+    }
+
+    /// Cookie 头的长度；没有 Cookie 返回 0。
+    private static func cookieLength(_ headers: [String: String]) -> Int {
+        headers.first(where: { $0.key.lowercased() == "cookie" })?.value.count ?? 0
     }
 
     /// The long-lived `aweme/v1/play/` endpoint answers only to the TikTok

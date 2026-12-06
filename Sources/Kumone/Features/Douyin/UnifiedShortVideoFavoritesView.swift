@@ -73,6 +73,17 @@ struct UnifiedShortVideoFavoritesView: View {
     }
 
     var body: some View {
+        // 391 修：之前 body 直接是 List，没有 NavigationStack/NavigationView
+        // 包着，.toolbar 不会被渲染——统一收藏页右上角就什么都没有（390 的
+        // 🔍 诊断入口因此不可见）。按旧收藏页 ShortVideoFavoritesView 的做法
+        // 包上 AppNavStack（iOS16 是 NavigationStack，iOS15 退 NavigationView），
+        // toolbar 才会真正出现。
+        AppNavStack {
+            unifiedList
+        }
+    }
+
+    private var unifiedList: some View {
         List {
             Section {
                 filterBar
@@ -152,6 +163,8 @@ struct UnifiedShortVideoFavoritesView: View {
             reload()
         }
     }
+
+    // MARK: - 统一收藏列表（body 里包进 AppNavStack 的部分）
 
     // MARK: - 平台筛选
 
