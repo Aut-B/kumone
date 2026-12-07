@@ -1108,7 +1108,9 @@ final class PlayerService: ObservableObject {
         // NEVER for plugin tracks: their name-based matching can resolve to a
         // different song entirely (wrong music), which is worse than failing.
         if track.plugin == nil, resolvedURL == nil || data?.freeTrialInfo != nil, allowsUnblock {
-            if await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) { return }
+            // 并发解灰：pyncmd 解灰链与「首个已装插件严格匹配」同时探，谁先拿到
+            // 可播源用谁、另一路立即取消——pyncmd 抽风时不再让用户干等。
+            if await resolveAndLoadUnblockedRacingFirstPlugin(track, generation: generation, resumeAt: resumeAt) { return }
         }
         guard generation == resolveGeneration else { return }
 
@@ -1145,6 +1147,118 @@ final class PlayerService: ObservableObject {
             // plugin track that needs a referer/UA must not go through it.
             allowsCaching: track.plugin == nil
         )
+    }
+
+    /// 并发解灰探针的结果：解灰链 或 首个插件 谁先给可播源。
+    private enum UnblockRaceProbe: Sendable {
+        case audio(url: URL, displayName: String, sourceID: AudioSourceID, attempted: Set<AudioSourceID>)
+        case plugin(url: URL, headers: [String: String]?, name: String)
+        case unblockMiss(attempted: Set<AudioSourceID>, failure: String?)
+        case pluginMiss
+
+        var isPlayable: Bool {
+            switch self {
+            case .audio, .plugin: return true
+            case .unblockMiss, .pluginMiss: return false
+            }
+        }
+    }
+
+    /// 并发版解灰（仅主前向解析用）：pyncmd 解灰链 与「首个已装插件严格匹配」
+    /// 同时探，谁先拿到可播源用谁、另一路立即取消。严格匹配（SourceMatcher）为
+    /// 前提，绝不为快配错歌；两路都失败时把解灰链的真实原因留给 toast。
+    /// 失败重试路径（handleUnblockItemFailure / handleItemFailure）仍走串行的
+    /// resolveAndLoadUnblocked，不在此列。
+    private func resolveAndLoadUnblockedRacingFirstPlugin(
+        _ track: Track,
+        generation: Int,
+        resumeAt: TimeInterval
+    ) async -> Bool {
+        let enabledSources = SettingsManager.shared.enabledAudioSourceIDs
+        guard !enabledSources.isEmpty else { return false }
+        guard generation == resolveGeneration else { return false }
+
+        let excluding = attemptedUnblockSources
+        let entry = LocalTrackEntry(track: track)
+        let switchService = SourceSwitchService.shared
+
+        let probe = await withTaskGroup(of: UnblockRaceProbe.self) { group -> UnblockRaceProbe? in
+            // 解灰链（pyncmd 优先，酷狗/酷我按开关兜底）。
+            group.addTask {
+                let resolution = await UnblockService.resolve(
+                    track,
+                    enabledSources: enabledSources,
+                    excluding: excluding
+                )
+                if let source = resolution.source {
+                    return .audio(
+                        url: source.url,
+                        displayName: source.displayName,
+                        sourceID: source.id,
+                        attempted: resolution.attemptedSources
+                    )
+                }
+                return .unblockMiss(
+                    attempted: resolution.attemptedSources,
+                    failure: resolution.failureSummary
+                )
+            }
+            // 首个已装插件的严格匹配（不跳过自有平台，避免同源再取）。
+            group.addTask {
+                guard let entry,
+                      let hit = await switchService.resolveSmartPlayable(entry, maxPlugins: 1)
+                else { return .pluginMiss }
+                return .plugin(url: hit.url, headers: hit.headers, name: hit.sourceTitle)
+            }
+            var unblockMiss: UnblockRaceProbe?
+            for await result in group {
+                if result.isPlayable {
+                    group.cancelAll()
+                    return result
+                }
+                if case .unblockMiss = result { unblockMiss = result }
+            }
+            return unblockMiss
+        }
+
+        guard generation == resolveGeneration else { return false }
+
+        switch probe {
+        case .audio(let url, let displayName, let sourceID, let attempted):
+            attemptedUnblockSources.formUnion(attempted)
+            lastUnblockFailure = nil
+            currentUnblockSourceID = sourceID
+            unblockSource = displayName
+            servedQuality = nil
+            isTrial = false
+            let loadResult = await loadResolvedURL(
+                track, url: url, durationMS: nil,
+                generation: generation, resumeAt: resumeAt
+            )
+            guard case .loaded = loadResult else { return false }
+            ToastCenter.shared.show(String(localized: "已使用第三方音源：\(displayName)"))
+            return true
+        case .plugin(let url, let headers, let name):
+            lastUnblockFailure = nil
+            currentUnblockSourceID = nil
+            unblockSource = name
+            servedQuality = nil
+            isTrial = false
+            let loadResult = await loadResolvedURL(
+                track, url: url, durationMS: nil,
+                generation: generation, resumeAt: resumeAt,
+                headers: headers, allowsCaching: false
+            )
+            guard case .loaded = loadResult else { return false }
+            ToastCenter.shared.show(String(localized: "已切换插件音源：\(name)"))
+            return true
+        case .unblockMiss(let attempted, let failure):
+            attemptedUnblockSources.formUnion(attempted)
+            if let failure, !attempted.isEmpty { lastUnblockFailure = failure }
+            return false
+        case .pluginMiss, .none:
+            return false
+        }
     }
 
     private func resolveAndLoadUnblocked(
