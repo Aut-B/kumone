@@ -301,6 +301,8 @@ final class PlayerService: ObservableObject {
     private var lastUnblockFailure: String?
     private static let resolveLog = Logger(subsystem: "sb.moe.kumone", category: "playback")
     private var attemptedUnblockSources: Set<AudioSourceID> = []
+    /// 插件源兜底是否已为当前这首试过（每首重置一次，避免重复搜索 / 循环）。
+    private var attemptedPluginFallback = false
     private var currentUnblockSourceID: AudioSourceID?
     /// The resolve generation that already spent its one reload after a
     /// failed item, so a reload that fails too gives up instead of looping.
@@ -895,6 +897,7 @@ final class PlayerService: ObservableObject {
         unblockSource = nil
         currentUnblockSourceID = nil
         attemptedUnblockSources.removeAll()
+        attemptedPluginFallback = false
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         isTrial = false
@@ -1111,6 +1114,17 @@ final class PlayerService: ObservableObject {
 
         // The cache was already searched above, before third-party sources.
         guard let url = resolvedURL else {
+            // 插件源兜底（用户要求「插件源多找几个、按顺序往下试」）：直连 /
+            // 自有插件 / 解灰都拿不到流时，按注册顺序探测其余已装插件，用与换源
+            // 同一套严格匹配（标题+歌手+时长+版本）命中就换该源播放，绝不乱配歌。
+            // 自有插件失败的插件轨一定兜底；网易云轨仅在解灰开启时兜底，避免
+            // 用户关掉第三方后网易云歌被静默换源。单首只试一轮、上限几个插件。
+            let pluginFallbackWanted = (track.plugin != nil) || allowsUnblock
+            if pluginFallbackWanted,
+               await resolveAndLoadFromPluginSources(track, generation: generation, resumeAt: resumeAt) {
+                return
+            }
+            guard generation == resolveGeneration else { return }
             handleUnplayable(track)
             return
         }
@@ -1180,6 +1194,45 @@ final class PlayerService: ObservableObject {
         guard case .loaded = loadResult else { return false }
 
         ToastCenter.shared.show(String(localized: "已使用第三方音源：\(unblocked.displayName)"))
+        return true
+    }
+
+    /// 插件源兜底：按注册顺序探测其余已装插件，严格匹配命中且能取到流就
+    /// 用该源播放（保留原曲的歌名/歌手/封面，只换音频来源）。
+    ///
+    /// 每首只跑一轮（`attemptedPluginFallback` 在换歌时重置）；探测本身带
+    /// 插件引擎自带的超时，且只走前几个插件，6S 不会被拖住。
+    private func resolveAndLoadFromPluginSources(
+        _ track: Track,
+        generation: Int,
+        resumeAt: TimeInterval
+    ) async -> Bool {
+        guard !attemptedPluginFallback else { return false }
+        attemptedPluginFallback = true
+        guard generation == resolveGeneration else { return false }
+        guard let entry = LocalTrackEntry(track: track) else { return false }
+        guard let resolved = await SourceSwitchService.shared.resolveSmartPlayable(entry) else {
+            return false
+        }
+        guard generation == resolveGeneration else { return false }
+
+        unblockSource = resolved.sourceTitle
+        currentUnblockSourceID = nil
+        servedQuality = nil
+        isTrial = false
+
+        let result = await loadResolvedURL(
+            track,
+            url: resolved.url,
+            durationMS: nil,
+            generation: generation,
+            resumeAt: resumeAt,
+            headers: resolved.headers,
+            allowsCaching: false
+        )
+        guard case .loaded = result else { return false }
+
+        ToastCenter.shared.show(String(localized: "已切换插件音源：\(resolved.sourceTitle)"))
         return true
     }
 

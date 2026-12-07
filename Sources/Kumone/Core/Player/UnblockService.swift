@@ -114,12 +114,42 @@ enum UnblockService {
         #endif
     }
 
+    /// 单次 pyncmd 请求的超时（秒）。旧实现用会话默认 10s、失败不重试，撞上
+    /// 间歇 503 就一首歌直接判死、撞上超时就干等 10s。降到 5s，「不要等半天」。
+    private static let pyncmdRequestTimeout: TimeInterval = 5
+
+    /// pyncmd 请求：短超时 + 有界重试 + http 兜底。
+    ///
+    /// 该服务是间歇性 503/超时（用户实测「时好时坏」）。这里先走 https；遇到
+    /// 瞬时错误（5xx / 429 / 连接类网络错误 / 超时）就短暂退避后换 http 再试
+    /// 一次——http 既能兜底也能当重试。两次都失败立刻抛出，交回酷狗/酷我/插件
+    /// 兜底或换源，绝不再长时间白等。非瞬时错误（服务已应答但无流/解析失败）
+    /// 说明这首确实拿不到，直接抛，不换 http。
     private static func pyncmd(_ track: Track) async throws -> ResolvedAudioSource {
-        let urlString = "https://music-api.gdstudio.xyz/api.php?types=url&source=\(Upstream.tag)&id=\(track.id)&br=320"
+        let base = "music-api.gdstudio.xyz/api.php?types=url&source=\(Upstream.tag)&id=\(track.id)&br=320"
+        let candidates = ["https://\(base)", "http://\(base)"]
+        var lastError: Error = AudioSourceProviderError.invalidResponse
+        for (index, urlString) in candidates.enumerated() {
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                return try await fetchPyncmd(urlString)
+            } catch {
+                lastError = error
+                // 只有「瞬时错误」才换 http 再试一次；首轮以外的失败直接抛。
+                guard isTransient(error), index == 0 else { throw error }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        throw lastError
+    }
+
+    /// 发一次 pyncmd 请求并解析成可播源；纯解析逻辑，重试/换协议交给 pyncmd。
+    private static func fetchPyncmd(_ urlString: String) async throws -> ResolvedAudioSource {
         let data = try await httpClient.data(
             from: urlString,
             source: .pyncmd,
-            operation: "resolve"
+            operation: "resolve",
+            timeout: pyncmdRequestTimeout
         )
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AudioSourceProviderError.invalidResponse
@@ -134,6 +164,28 @@ enum UnblockService {
             throw AudioSourceProviderError.invalidURL
         }
         return ResolvedAudioSource(id: .pyncmd, displayName: AudioSourceID.pyncmd.displayName, url: url)
+    }
+
+    /// 瞬时错误：值得换 http 再试一次。5xx / 429 / 连接类网络错误 / 超时。
+    private static func isTransient(_ error: Error) -> Bool {
+        if let source = error as? AudioSourceError {
+            switch source {
+            case .httpStatus(let code):
+                return code >= 500 || code == 429
+            case .transport(let code):
+                switch code {
+                case .timedOut, .cannotFindHost, .cannotConnectToHost,
+                     .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed:
+                    return true
+                default:
+                    return false
+                }
+            default:
+                return false
+            }
+        }
+        if error is URLError { return true }
+        return false
     }
 
     private static func logFailure(source: AudioSourceID, operation: String, error: Error) {

@@ -213,6 +213,43 @@ final class SourceSwitchService {
         return failure(entry, targetName: targetName, error: .allSourcesFailed(details))
     }
 
+    /// Playback fallback: probes every enabled plugin in registration order and
+    /// returns the first one whose strict match actually resolves to a URL.
+    ///
+    /// Shares the matching logic with `switchEntrySmart` (same strict
+    /// title/artist/duration/version matcher, same "skip the track's own
+    /// platform" rule) but hands back the playable source — URL, optional
+    /// headers and the plugin name — so the player can load it directly instead
+    /// of writing a replacement entry. `maxPlugins` caps how many plugins a
+    /// single failed playback walks: 6S must not sit through every installed
+    /// plugin's search, so a few in order is the whole budget.
+    func resolveSmartPlayable(
+        _ entry: LocalTrackEntry,
+        maxPlugins: Int = 4
+    ) async -> (url: URL, headers: [String: String]?, sourceTitle: String)? {
+        guard Self.hasSearchableTitle(entry) else { return nil }
+        let plugins = availablePlugins().filter(\.enabled).prefix(maxPlugins)
+        guard !plugins.isEmpty else { return nil }
+        let query = Self.searchQuery(for: entry)
+
+        for plugin in plugins {
+            guard !Self.isSameSource(platform: plugin.platform, entry: entry) else { continue }
+            guard let page = try? await search(plugin.platform, query, 1) else { continue }
+            let candidates = page.items.map(\.sourceCandidate)
+            guard let match = SourceMatcher.bestMatch(
+                for: SourceMatchQuery(entry: entry),
+                among: candidates
+            ), let item = page.items.first(where: { $0.sourceCandidate.identity == match.identity })
+            else { continue }
+
+            let source = await probe(plugin.platform, item)
+            if let url = source.url {
+                return (url, source.headers, plugin.name)
+            }
+        }
+        return nil
+    }
+
     /// A plugin's search payload does not carry the routing key — that lives in
     /// the caller's context. Playlist storage reloads plugin entries from
     /// `rawJSON` alone, so persist the platform with the payload or the entry
