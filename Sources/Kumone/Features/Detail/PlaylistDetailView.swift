@@ -21,6 +21,7 @@ struct PlaylistDetailView: View {
     @State private var sorting = false
     @State private var showCollect = false
     @State private var showDeleteConfirm = false
+    @State private var showBatchSwitch = false
     @State private var isDeleting = false
     @State private var isDownloading = false
     #if os(iOS)
@@ -189,6 +190,14 @@ struct PlaylistDetailView: View {
                 .sheet(isPresented: $showCollect) {
                     AddTracksToPlaylistSheet(tracks: selectedTracks)
                 }
+                .sheet(isPresented: $showBatchSwitch) {
+                    SourceSwitchTargetSheet(tracks: selectedTracks) { matched in
+                        player.play(tracks: matched, source: .none)
+                        ToastCenter.shared.show(String(localized: "已换源，正在播放 \(matched.count) 首"))
+                        selectedIDs.removeAll()
+                        multiSelectMode = false
+                    }
+                }
                 .confirmationDialog(
                     "从歌单移除 \(selectedIDs.count) 首？",
                     isPresented: $showDeleteConfirm,
@@ -271,6 +280,7 @@ struct PlaylistDetailView: View {
                             onPlayNext: playSelectedNext,
                             onQueueEnd: queueSelectedAtEnd,
                             onDownload: downloadSelected,
+                            onSwitchSource: { showBatchSwitch = true },
                             downloadDisabled: isDownloading,
                             onCollect: { showCollect = true },
                             onDelete: { showDeleteConfirm = true }

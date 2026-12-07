@@ -1939,6 +1939,7 @@ private struct CompactTrackHeader: View {
     private enum HeaderSheet: Identifiable, Hashable {
         case neteasePlaylist
         case localPlaylist
+        case switchSource
 
         var id: Int { hashValue }
     }
@@ -2032,6 +2033,12 @@ private struct CompactTrackHeader: View {
                         }
 
                         Button {
+                            activeSheet = .switchSource
+                        } label: {
+                            Label("换源…", systemImage: "arrow.triangle.2.circlepath")
+                        }
+
+                        Button {
                             activeSheet = .localPlaylist
                         } label: {
                             Label("添加到歌单…", systemImage: "folder.badge.plus")
@@ -2072,6 +2079,11 @@ private struct CompactTrackHeader: View {
                     AddToPlaylistSheet(track: track)
                 case .localPlaylist:
                     AddTracksToPlaylistSheet(tracks: [track])
+                case .switchSource:
+                    SourceSwitchTargetSheet(track: track) { newTrack in
+                        player.play(tracks: [newTrack], source: .none)
+                        ToastCenter.shared.show(String(localized: "已换源，正在播放"))
+                    }
                 }
             }
         }
@@ -2797,6 +2809,7 @@ private enum MoreSheet: Identifiable, Hashable {
     case pluginPlaylist
     case localPlaylist
     case share
+    case switchSource
 
     var id: Int { hashValue }
 }
@@ -2860,6 +2873,11 @@ private struct MinimalTrackInfoRow: View {
                     AddTracksToPlaylistSheet(tracks: [track])
                 case .share:
                     ShareSheet(items: Self.shareItems(for: track))
+                case .switchSource:
+                    SourceSwitchTargetSheet(track: track) { newTrack in
+                        player.play(tracks: [newTrack], source: .none)
+                        ToastCenter.shared.show(String(localized: "已换源，正在播放"))
+                    }
                 }
             }
         }
@@ -2928,6 +2946,12 @@ private struct MinimalTrackInfoRow: View {
                 player.addToPlayNext(track)
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+
+            Button {
+                moreSheet = .switchSource
+            } label: {
+                Label("换源…", systemImage: "arrow.triangle.2.circlepath")
             }
 
             Menu {

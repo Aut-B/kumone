@@ -60,6 +60,7 @@ struct TrackRow: View {
     private enum RowSheet: Identifiable {
         case neteasePlaylist
         case localPlaylist
+        case switchSource
 
         var id: Int { hashValue }
     }
@@ -223,6 +224,11 @@ struct TrackRow: View {
                 AddToPlaylistSheet(track: track)
             case .localPlaylist:
                 AddTracksToPlaylistSheet(tracks: [track])
+            case .switchSource:
+                SourceSwitchTargetSheet(track: track) { newTrack in
+                    player.play(tracks: [newTrack], source: .none)
+                    ToastCenter.shared.show(String(localized: "已换源，正在播放"))
+                }
             }
         }
         .sheet(item: $commentsTrack) { selectedTrack in
@@ -395,6 +401,9 @@ struct TrackRow: View {
         }
         Button("排到队列末尾") {
             player.addToQueueEnd([track])
+        }
+        Button("换源…") {
+            activeSheet = .switchSource
         }
         Divider()
         if !isPluginTrack {

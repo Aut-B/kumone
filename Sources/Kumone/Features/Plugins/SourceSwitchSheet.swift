@@ -14,6 +14,14 @@ struct SourceSwitchTargetSheet: View {
     private let playlist: ImportedPlaylist?
     let onFinished: () -> Void
 
+    /// Playback mode: the caller only has a track that is currently playing or
+    /// a row of a server-side NetEase playlist, so there is no local playlist
+    /// to write back to. Instead the matched replacement is handed back to be
+    /// played. Playlist mode (the two inits below) keeps writing entries back.
+    private var playsInsteadOfStoring = false
+    private var onPlayTrack: ((Track) -> Void)? = nil
+    private var onPlayTracks: (([Track]) -> Void)? = nil
+
     @State private var isSwitching = false
     @State private var switchingTargetID: String?
     @State private var progressDone = 0
@@ -32,6 +40,27 @@ struct SourceSwitchTargetSheet: View {
         self.entries = entries
         self.playlist = playlist
         self.onFinished = onFinished
+    }
+
+    /// Playback-mode init: switch one song and play the matched replacement.
+    /// Used by the player's per-song menu and by NetEase playlist rows, which
+    /// have no local playlist to store a replacement into.
+    init(track: Track, onPlay: @escaping (Track) -> Void) {
+        self.entries = LocalTrackEntry(track: track).map { [$0] } ?? []
+        self.playlist = nil
+        self.onFinished = {}
+        self.playsInsteadOfStoring = true
+        self.onPlayTrack = onPlay
+    }
+
+    /// Batch playback-mode init: switch a selection and play every matched one
+    /// as a fresh queue. Used by the NetEase playlist page's multi-select bar.
+    init(tracks: [Track], onPlay: @escaping ([Track]) -> Void) {
+        self.entries = tracks.compactMap { LocalTrackEntry(track: $0) }
+        self.playlist = nil
+        self.onFinished = {}
+        self.playsInsteadOfStoring = true
+        self.onPlayTracks = onPlay
     }
 
     private var isBatch: Bool { entries.count > 1 }
@@ -231,7 +260,15 @@ struct SourceSwitchTargetSheet: View {
 
     private func performSwitch(_ target: SourceSwitchTarget) {
         guard !isSwitching else { return }
-        guard let destination = destinationPlaylist else {
+
+        // Playback mode has nothing to write back to; playlist mode needs the
+        // destination up front so a miss never leaves a half-written state.
+        let destination: ImportedPlaylist?
+        if playsInsteadOfStoring {
+            destination = nil
+        } else if let resolved = destinationPlaylist {
+            destination = resolved
+        } else {
             ToastCenter.shared.show(String(localized: "找不到这条歌曲所在的歌单，未做改动"))
             dismiss()
             return
@@ -264,6 +301,24 @@ struct SourceSwitchTargetSheet: View {
             isSwitching = false
             switchingTargetID = nil
 
+            if playsInsteadOfStoring {
+                let matched = outcomes.filter(\.isSuccess).compactMap { $0.replacement?.track }
+                if !matched.isEmpty {
+                    if let onPlayTracks {
+                        onPlayTracks(matched)
+                    } else if let first = matched.first {
+                        onPlayTrack?(first)
+                    }
+                    dismiss()
+                } else {
+                    // Keep the per-source reasons visible so the user knows why
+                    // nothing played (e.g. every plugin missed).
+                    report = outcomes
+                }
+                return
+            }
+
+            guard let destination else { return }
             var replacements: [String: LocalTrackEntry] = [:]
             for outcome in outcomes {
                 if outcome.isSuccess, let replacement = outcome.replacement {
