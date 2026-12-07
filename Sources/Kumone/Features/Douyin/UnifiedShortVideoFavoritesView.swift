@@ -132,23 +132,25 @@ struct UnifiedShortVideoFavoritesView: View {
         .navigationTitle("统一收藏")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            // iOS15（6S）的导航栏只认一个 primaryAction 槽位，三个独立的
+            // .primaryAction 会被整组丢弃（15PM 的 iOS16+ NavigationStack 能并排
+            // 显示三个）。合并成一个 ToolbarItemGroup（与旧收藏页
+            // ShortVideoFavoritesView 同款结构）后，两端都能显示，功能一个不丢。
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     toggleMultiSelect()
                 } label: {
                     Image(systemName: multiSelectMode ? "xmark.circle" : "checklist")
                 }
                 .accessibilityLabel(multiSelectMode ? "退出多选" : "多选")
-            }
-            ToolbarItem(placement: .primaryAction) {
+
                 Button {
                     activeSheet = .syncSettings
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.icloud")
                 }
                 .accessibilityLabel("收藏同步设置")
-            }
-            ToolbarItem(placement: .primaryAction) {
+
                 Button {
                     activeSheet = .diagnostics
                 } label: {
