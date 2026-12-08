@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import WebKit
 
 /// 把「抓到的签名直链」换成「不会过期的地址」。
 ///
@@ -69,6 +70,9 @@ enum ShortVideoResolver {
         let webHeaders: [String: String] = platform == .tiktok
             ? ["User-Agent": tiktokAppUserAgent, "Referer": platform.referer]
             : ["User-Agent": platform.userAgent, "Referer": platform.referer]
+        // TikTok 长期地址要登录 Cookie（从采集用的同一个 WKWebsiteDataStore
+        // 取，进程内缓存 5 分钟）；抖音不需要，保持原样。
+        let stableCookie: String? = platform == .tiktok ? await tiktokCookieHeader() : nil
         // 先看直链自己的签名过期时间，最准；取不到才退回 capturedAt 窗口。
         //
         // capturedAt 是记录写入时间（同步/补封面都会刷新它），与签名何时失效
@@ -101,12 +105,16 @@ enum ShortVideoResolver {
                     "resolve \(platform.rawValue) id=\(trimmed) src=\(cached.isEmpty ? "signed:probeFailCached" : "stable:cached") ua=\(uaKind(platform))")
                 return cached.isEmpty
                     ? (URL(string: fallback)!, webHeaders)
-                    : (URL(string: cached)!, stableHeaders(platform: platform))
+                    : (URL(string: cached)!, stableHeaders(platform: platform, cookie: stableCookie))
             }
             var probed = 0
             for candidate in stableURLs(platform: platform, videoID: trimmed) {
                 probed += 1
-                let status = await probe(candidate, platform: platform)
+                let status = await probe(
+                    candidate,
+                    platform: platform,
+                    headers: stableHeaders(platform: platform, cookie: stableCookie)
+                )
                 // 391 补强：每个候选都落一行（成败都记），对照 PiliPlus 186
                 // 的七级逐一状态码——没有它，「403」分不清是拒 UA 还是拒签名链。
                 ShortVideoPlaybackDiagnostics.record(
@@ -115,7 +123,7 @@ enum ShortVideoResolver {
                     cache.set(key, candidate.absoluteString)
                     ShortVideoPlaybackDiagnostics.record(
                         "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status!) ua=\(uaKind(platform))")
-                    return (candidate, stableHeaders(platform: platform))
+                    return (candidate, stableHeaders(platform: platform, cookie: stableCookie))
                 }
             }
             cache.set(key, "")
@@ -160,10 +168,55 @@ enum ShortVideoResolver {
 
     /// The long-lived `aweme/v1/play/` endpoint answers only to the TikTok
     /// app UA; the app's own downloader already uses it for these URLs.
-    private static func stableHeaders(platform: ShortVideoPlatform) -> [String: String] {
+    /// 长期地址的请求头。
+    ///
+    /// TikTok 的 `aweme/v1/play/` 除了认 App UA，还要带 WebView 的登录 Cookie
+    /// 才肯下发 CDN 跳转（否则探不通，只能退回过期直链 → 播放器零字节）。
+    /// Cookie 从 `WKWebsiteDataStore.default()` 里按 tiktok.com 取，和采集
+    /// WebView 用的是同一个 store。抖音不需要 Cookie，保持原样。
+    /// 进程内缓存（5 分钟）的 TikTok Cookie 头。
+    private static var tiktokCookieCache: (value: String, at: Date)?
+
+    /// TikTok 登录 Cookie 头（`name=value; …`）。
+    ///
+    /// 从采集 / 登录 WebView 用的同一个 `WKWebsiteDataStore.default()` 取，
+    /// 只保留主站域、未过期的 cookie；进程内缓存 5 分钟，避免每条歌都读一次
+    /// cookie store。日志只记**长度/条数**，绝不落 Cookie 值。取不到返回 nil，
+    /// 调用方退回 App UA-only（与旧行为一致，不更坏）。
+    private static func tiktokCookieHeader() async -> String? {
+        if let cache = tiktokCookieCache,
+           Date().timeIntervalSince(cache.at) < 300 {
+            return cache.value.isEmpty ? nil : cache.value
+        }
+        let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
+                continuation.resume(returning: all)
+            }
+        }
+        let now = Date()
+        let needle = ShortVideoPlatform.tiktok.cookieDomainNeedle
+        let header = cookies
+            .filter { ShortVideoLoginCookie.matchesDomain($0, needle: needle) }
+            .filter { !ShortVideoLoginCookie.isExpired($0, now: now) }
+            .map { "\($0.name)=\($0.value)" }
+            .joined(separator: "; ")
+        tiktokCookieCache = (header, now)
+        ShortVideoPlaybackDiagnostics.record(
+            "tiktok-cookie len=\(header.count) "
+                + "items=\(header.isEmpty ? 0 : header.split(separator: ";").count)"
+        )
+        return header.isEmpty ? nil : header
+    }
+
+    private static func stableHeaders(
+        platform: ShortVideoPlatform,
+        cookie: String?
+    ) -> [String: String] {
         switch platform {
         case .tiktok:
-            return ["User-Agent": tiktokAppUserAgent]
+            var headers = ["User-Agent": tiktokAppUserAgent]
+            if let cookie, !cookie.isEmpty { headers["Cookie"] = cookie }
+            return headers
         case .douyin:
             return ["User-Agent": platform.userAgent, "Referer": platform.referer]
         }

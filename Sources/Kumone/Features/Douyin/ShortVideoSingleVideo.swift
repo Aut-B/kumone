@@ -157,7 +157,7 @@ enum ShortVideoParser {
             folder = folderName(in: item)
         case .tiktok:
             playURL = tiktokPlayURL(video)
-            videoID = string(video["id"]) ?? string(video["videoID"])
+            videoID = string(video["id"]) ?? string(video["videoID"]) ?? string(video["vid"])
             // TikTok 的 duration 是秒。
             durationMS = (number(video["duration"]) ?? 0) * 1000
             cover = string(video["cover"]) ?? string(video["originCover"])
