@@ -201,6 +201,35 @@ enum ShortVideoStore {
         guard let data = try? JSONEncoder().encode(videos) else { return }
         try? data.write(to: fileURL(platform), options: .atomic)
     }
+
+    /// 播放时解析出的新地址 / 长期 videoID 写回本地 store。
+    ///
+    /// 统一收藏页直接读这个 store（普通收藏页用实时 collector 数据），
+    /// 不回写的话它手里永远是加进来那刻的旧快照（过期直链 / 空 videoID）。
+    /// 只在确有变化时写盘，避免每次播放都重写整个列表。
+    static func updateResolvedURL(
+        platform: ShortVideoPlatform,
+        id: String,
+        url: String,
+        videoID: String?
+    ) {
+        var list = load(platform)
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        var row = list[index]
+        var changed = false
+        if row.playURL != url {
+            row.playURL = url
+            changed = true
+        }
+        if let videoID, !videoID.isEmpty, row.videoID != videoID {
+            row.videoID = videoID
+            changed = true
+        }
+        guard changed else { return }
+        row.updatedAt = Date().timeIntervalSince1970
+        list[index] = row
+        save(list, for: platform)
+    }
 }
 
 /// 两个 App 共用的远端文件格式。

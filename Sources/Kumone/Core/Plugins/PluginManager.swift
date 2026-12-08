@@ -345,6 +345,25 @@ final class PluginManager: ObservableObject {
                 + "keyCount=\(resolved.headers.count) hdrs=[\(Self.pluginHeaderKeys(resolved.headers))] "
                 + "cookieLen=\(Self.pluginCookieLength(resolved.headers)) "
                 + "cache=\(ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled ? "on" : "off")")
+            // 回写：统一收藏读的是 ShortVideoStore 快照，不回写就永远是旧的
+            // （过期直链 / 空 videoID）——这是「统一收藏播不了、普通页能播」的一半。
+            ShortVideoStore.updateResolvedURL(
+                platform: shortVideo,
+                id: item.itemID,
+                url: resolved.url.absoluteString,
+                videoID: itemObject["vid"] as? String
+            )
+            // 明确报：TikTok 长期地址没探通、只剩那条已过期的签名直链时，别把它
+            // 交给播放器造成「零字节无声失败」，直接给可读原因。
+            if shortVideo == .tiktok,
+               let expire = ShortVideoResolver.expiresAt(of: resolved.url.absoluteString),
+               expire < Date().timeIntervalSince1970 {
+                return PluginMediaSource(
+                    url: nil,
+                    headers: nil,
+                    failureReason: String(localized: "TikTok 直链已过期，需重新同步或打开一次 TikTok")
+                )
+            }
             return PluginMediaSource(url: resolved.url, headers: resolved.headers)
         }
         // Bilibili: resolve natively FIRST. The native path (view -> cid ->
