@@ -89,11 +89,22 @@ struct NowPlayingView: View {
                     .padding(.trailing, 24)
             }
             #else
+            // iPhone（紧凑）：向下按钮留在左上角，那里没有系统窗口按钮。
             .overlay(alignment: .topLeading) {
-                if showsClassicChrome(isCompact: isCompact) {
+                if isCompact, showsClassicChrome(isCompact: isCompact) {
                     collapseButton(diameter: 36, glyphSize: 14)
                         .padding(.top, 20)
                         .padding(.leading, 20)
+                }
+            }
+            // iPad / 宽屏：左上角被 iPadOS 的窗口控制（关闭/缩放）占着，向下按钮
+            // 与之重合会误触。挪到**底部右侧浮动**，避开顶部窗口按钮与底部中央
+            // 的窗口控制点；不影响 iPhone（仍在左上）。纯位置调整、无动画/阴影。
+            .overlay(alignment: .bottomTrailing) {
+                if !isCompact, showsClassicChrome(isCompact: isCompact) {
+                    collapseButton(diameter: 36, glyphSize: 14)
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 20)
                 }
             }
             #endif
