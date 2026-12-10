@@ -169,10 +169,10 @@ struct UnifiedShortVideoFavoritesView: View {
                     )
                     PlaylistSelectionActionBar(
                         selectedCount: selectedKeys.count,
-                        onCollect: {},
                         onPlayNext: playSelectedNext,
                         onQueueEnd: queueSelectedAtEnd,
                         onCache: cacheSelected,
+                        onCollect: {},
                         onDelete: { showDeleteConfirm = true }
                     )
                 } else {
