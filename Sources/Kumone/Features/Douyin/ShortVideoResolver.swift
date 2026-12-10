@@ -188,9 +188,13 @@ enum ShortVideoResolver {
            Date().timeIntervalSince(cache.at) < 300 {
             return cache.value.isEmpty ? nil : cache.value
         }
+        // WebKit 的 cookie store 必须在主线程访问；本 resolver 是 nonisolated
+        // async、跑在协作线程池，直接调会崩（「听 TikTok 闪退」的根因）。dispatch 到主线程。
         let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
-                continuation.resume(returning: all)
+            DispatchQueue.main.async {
+                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
+                    continuation.resume(returning: all)
+                }
             }
         }
         let now = Date()
