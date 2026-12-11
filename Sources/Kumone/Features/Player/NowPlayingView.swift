@@ -60,7 +60,7 @@ struct NowPlayingView: View {
                     #if os(iOS)
                     switch settings.landscapeNowPlayingStyle {
                     case .classic:
-                        regularLayout(size: geo.size)
+                        iPadThreePageLayout(size: geo.size)
                     case .immersive:
                         landscapeImmersiveLayout(size: geo.size)
                     }
@@ -374,6 +374,78 @@ struct NowPlayingView: View {
     #endif
 
     // MARK: - Layouts
+
+    #if os(iOS)
+    /// iPad 三页横向：封面（左）← 歌词（中）→ 评论（右），**默认停在歌词页**（用户规格）。
+    private enum IPadPlayerPage: Hashable { case cover, lyrics, comments }
+    @State private var iPadPlayerPage: IPadPlayerPage = .lyrics
+
+    private func iPadThreePageLayout(size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 18) {
+                pageTab("封面", .cover)
+                pageTab("歌词", .lyrics)
+                pageTab("评论", .comments)
+            }
+            .padding(.top, 10)
+
+            TabView(selection: $iPadPlayerPage) {
+                iPadCoverPage(size: size).tag(IPadPlayerPage.cover)
+                iPadLyricsPage.tag(IPadPlayerPage.lyrics)
+                iPadCommentsPage.tag(IPadPlayerPage.comments)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+
+            VStack(spacing: 12) {
+                NowPlayingScrubber()
+                controls()
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func pageTab(_ title: LocalizedStringKey, _ page: IPadPlayerPage) -> some View {
+        Button {
+            withAnimation(AppAnimation.standard) { iPadPlayerPage = page }
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(iPadPlayerPage == page ? .semibold : .regular))
+                .foregroundStyle(iPadPlayerPage == page ? Theme.accent : Color.white.opacity(0.6))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func iPadCoverPage(size: CGSize) -> some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+            artworkView(size: min(size.width * 0.42, 380))
+            trackMetaView
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var iPadLyricsPage: some View {
+        IOSImmersiveLyricsColumn()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var iPadCommentsPage: some View {
+        Group {
+            if let track = commentsTrack {
+                RegularCommentsPanel(track: track)
+                    .id(track.id)
+            } else {
+                Text("这首歌暂无评论")
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+#endif
 
     private func regularLayout(size: CGSize) -> some View {
         // Everything below the artwork needs ~300pt; shrink the artwork on
