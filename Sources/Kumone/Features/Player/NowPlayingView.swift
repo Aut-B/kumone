@@ -60,7 +60,7 @@ struct NowPlayingView: View {
                     #if os(iOS)
                     switch settings.landscapeNowPlayingStyle {
                     case .classic:
-                        iPadThreePageLayout(size: geo.size)
+                        iPadTwoPaneLayout(size: geo.size)
                     case .immersive:
                         landscapeImmersiveLayout(size: geo.size)
                     }
@@ -376,25 +376,47 @@ struct NowPlayingView: View {
     // MARK: - Layouts
 
     #if os(iOS)
-    /// iPad 三页横向：封面（左）← 歌词（中）→ 评论（右），**默认停在歌词页**（用户规格）。
-    private enum IPadPlayerPage: Hashable { case cover, lyrics, comments }
-    @State private var iPadPlayerPage: IPadPlayerPage = .lyrics
+    /// iPad **同屏双栏**：一屏里始终同时显示**两栏**，且**歌词常驻**。
+    /// 默认 [歌词 | 评论]；右滑 → 评论向右滑退、封面从左滑入 → [封面 | 歌词]；
+    /// 左滑回 [歌词 | 评论]。绝不做成“一块单独占一页”。
+    @State private var iPadPaneIndex: Int = 1   // 1 = [歌词|评论]，0 = [封面|歌词]
 
-    private func iPadThreePageLayout(size: CGSize) -> some View {
+    private func iPadTwoPaneLayout(size: CGSize) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 18) {
-                pageTab("封面", .cover)
-                pageTab("歌词", .lyrics)
-                pageTab("评论", .comments)
-            }
-            .padding(.top, 10)
+            ZStack {
+                // 状态 1（默认）：左歌词 / 右评论，两栏同屏
+                HStack(spacing: 0) {
+                    iPadLyricsPane
+                    Divider().opacity(0.12)
+                    iPadCommentsPane
+                }
+                .opacity(iPadPaneIndex == 1 ? 1 : 0)
+                .offset(x: iPadPaneIndex == 1 ? 0 : -size.width * 0.5)
+                .allowsHitTesting(iPadPaneIndex == 1)
 
-            TabView(selection: $iPadPlayerPage) {
-                iPadCoverPage(size: size).tag(IPadPlayerPage.cover)
-                iPadLyricsPage.tag(IPadPlayerPage.lyrics)
-                iPadCommentsPage.tag(IPadPlayerPage.comments)
+                // 状态 2：左封面 / 右歌词（评论滑退、封面滑入），歌词仍在
+                HStack(spacing: 0) {
+                    iPadCoverPane(size: size)
+                    Divider().opacity(0.12)
+                    iPadLyricsPane
+                }
+                .opacity(iPadPaneIndex == 0 ? 1 : 0)
+                .offset(x: iPadPaneIndex == 0 ? 0 : size.width * 0.5)
+                .allowsHitTesting(iPadPaneIndex == 0)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .animation(AppAnimation.standard, value: iPadPaneIndex)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 20)
+                    .onEnded { value in
+                        if value.translation.width > 40, iPadPaneIndex == 1 {
+                            iPadPaneIndex = 0
+                        } else if value.translation.width < -40, iPadPaneIndex == 0 {
+                            iPadPaneIndex = 1
+                        }
+                    }
+            )
 
             VStack(spacing: 12) {
                 NowPlayingScrubber()
@@ -406,33 +428,22 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func pageTab(_ title: LocalizedStringKey, _ page: IPadPlayerPage) -> some View {
-        Button {
-            withAnimation(AppAnimation.standard) { iPadPlayerPage = page }
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(iPadPlayerPage == page ? .semibold : .regular))
-                .foregroundStyle(iPadPlayerPage == page ? Theme.accent : Color.white.opacity(0.6))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func iPadCoverPage(size: CGSize) -> some View {
-        VStack(spacing: 18) {
+    private func iPadCoverPane(size: CGSize) -> some View {
+        VStack(spacing: 16) {
             Spacer(minLength: 0)
-            artworkView(size: min(size.width * 0.42, 380))
+            artworkView(size: min(size.width * 0.24, 260))
             trackMetaView
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var iPadLyricsPage: some View {
+    private var iPadLyricsPane: some View {
         IOSImmersiveLyricsColumn()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var iPadCommentsPage: some View {
+    private var iPadCommentsPane: some View {
         Group {
             if let track = commentsTrack {
                 RegularCommentsPanel(track: track)
