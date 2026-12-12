@@ -383,40 +383,58 @@ struct NowPlayingView: View {
 
     private func iPadTwoPaneLayout(size: CGSize) -> some View {
         VStack(spacing: 0) {
-            ZStack {
-                // 状态 1（默认）：左歌词 / 右评论，两栏同屏
-                HStack(spacing: 0) {
-                    iPadLyricsPane
-                    Divider().opacity(0.12)
-                    iPadCommentsPane
-                }
-                .opacity(iPadPaneIndex == 1 ? 1 : 0)
-                .offset(x: iPadPaneIndex == 1 ? 0 : -size.width * 0.5)
-                .allowsHitTesting(iPadPaneIndex == 1)
-
-                // 状态 2：左封面 / 右歌词（评论滑退、封面滑入），歌词仍在
+            if size.width >= 1000 {
+                // 大 iPad（≈12"）：**三栏同屏** 封面 | 歌词 | 评论，都在一屏
                 HStack(spacing: 0) {
                     iPadCoverPane(size: size)
                     Divider().opacity(0.12)
                     iPadLyricsPane
+                    Divider().opacity(0.12)
+                    iPadCommentsPane
                 }
-                .opacity(iPadPaneIndex == 0 ? 1 : 0)
-                .offset(x: iPadPaneIndex == 0 ? 0 : size.width * 0.5)
-                .allowsHitTesting(iPadPaneIndex == 0)
-            }
-            .animation(AppAnimation.standard, value: iPadPaneIndex)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 20)
-                    .onEnded { value in
-                        if value.translation.width > 40, iPadPaneIndex == 1 {
-                            iPadPaneIndex = 0
-                        } else if value.translation.width < -40, iPadPaneIndex == 0 {
-                            iPadPaneIndex = 1
-                        }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // 小 iPad：两栏同屏 + 横滑（默认[歌词|评论]，右滑→[封面|歌词]）
+                ZStack {
+                    HStack(spacing: 0) {
+                        iPadLyricsPane
+                        Divider().opacity(0.12)
+                        iPadCommentsPane
                     }
-            )
+                    .opacity(iPadPaneIndex == 1 ? 1 : 0)
+                    .offset(x: iPadPaneIndex == 1 ? 0 : -size.width * 0.5)
+                    .allowsHitTesting(iPadPaneIndex == 1)
+
+                    HStack(spacing: 0) {
+                        iPadCoverPane(size: size)
+                        Divider().opacity(0.12)
+                        iPadLyricsPane
+                    }
+                    .opacity(iPadPaneIndex == 0 ? 1 : 0)
+                    .offset(x: iPadPaneIndex == 0 ? 0 : size.width * 0.5)
+                    .allowsHitTesting(iPadPaneIndex == 0)
+                }
+                .animation(AppAnimation.standard, value: iPadPaneIndex)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                // simultaneous：内层歌词/评论仍可纵向滚动；只在明显横向拖动（|dx|>|dy|）
+                // 时翻栏，解决「右滑/左滑被内层 ScrollView 吃掉、切不动」。
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 25)
+                        .onEnded { value in
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > abs(dy), abs(dx) > 60 else { return }
+                            withAnimation(AppAnimation.standard) {
+                                if dx > 0, iPadPaneIndex == 1 {
+                                    iPadPaneIndex = 0
+                                } else if dx < 0, iPadPaneIndex == 0 {
+                                    iPadPaneIndex = 1
+                                }
+                            }
+                        }
+                )
+            }
 
             VStack(spacing: 12) {
                 NowPlayingScrubber()
@@ -440,6 +458,8 @@ struct NowPlayingView: View {
 
     private var iPadLyricsPane: some View {
         IOSImmersiveLyricsColumn()
+            .padding(.leading, 22)
+            .padding(.trailing, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
