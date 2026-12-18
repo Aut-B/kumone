@@ -9,7 +9,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Siri / Shortcuts: keep the "播放歌单 <name>" phrases in step with the
         // account's playlists. The provider is compiled into this target from
         // Sources/KumoneLauncher/KumoneAppShortcuts.swift (see project.yml).
+#if os(macOS)
         AppShortcutsRegistration.install(KumoneAppShortcuts.self)
+#endif
         return true
     }
 

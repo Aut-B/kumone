@@ -1,3 +1,4 @@
+#if os(macOS)
 #if canImport(AppIntents)
 import AppIntents
 import KumoneCore
@@ -116,4 +117,5 @@ struct KumoneAppShortcuts: AppShortcutsProvider {
         )
     }
 }
+#endif
 #endif
