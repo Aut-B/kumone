@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// The pure half of the Siri intents: turning what was said into a search
@@ -154,3 +155,4 @@ enum IntentMediaMatcher {
             .map(\.element)
     }
 }
+#endif

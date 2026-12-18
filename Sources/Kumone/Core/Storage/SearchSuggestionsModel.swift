@@ -87,12 +87,12 @@ final class SearchSuggestionsModel: ObservableObject {
     @Published private(set) var suggestionsQuery: String?
     @Published private(set) var isLoading = false
 
-    private let debounce: Duration
+    private let debounce: TimeInterval
     private let loader: Loader
     /// The lookup in flight, if any. Internal for tests to await.
     private(set) var lookup: Task<Void, Never>?
 
-    init(debounce: Duration = .milliseconds(250), loader: @escaping Loader = SearchSuggestions.fetch) {
+    init(debounce: TimeInterval = 0.25, loader: @escaping Loader = SearchSuggestions.fetch) {
         self.debounce = debounce
         self.loader = loader
     }
@@ -115,7 +115,7 @@ final class SearchSuggestionsModel: ObservableObject {
         isLoading = true
         lookup = Task { [debounce, loader] in
             do {
-                if debounce > .zero { try await Task.sleep(for: debounce) }
+                if debounce > 0 { try await Task.sleep(nanoseconds: UInt64(debounce * 1_000_000_000)) }
                 try Task.checkCancellation()
                 let result = try await loader(trimmed)
                 try Task.checkCancellation()

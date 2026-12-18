@@ -36,7 +36,7 @@ actor SyncRepository {
         let schemaVersion: Int
     }
 
-    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+    init(now: @escaping @Sendable () -> CompatInstant = { .now }) {
         playbackStore = PlaybackSyncStore(now: now)
     }
 

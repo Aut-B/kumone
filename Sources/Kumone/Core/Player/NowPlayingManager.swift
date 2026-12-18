@@ -13,21 +13,22 @@ final class NowPlayingManager {
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
     #if os(iOS)
-    /// Binds the app's Now Playing state to its AVPlayer. The system's Now
-    /// Playing / lock-screen / Dynamic Island surface launches the app behind
-    /// the session on a tap; publishing through the process-wide centers
-    /// leaves that association implicit. `MPNowPlayingSession` is the iOS 16+
-    /// API for it (macOS has no equivalent). This is the client-side
-    /// hardening for #124/#40 — the launch itself is still controlled by the
-    /// system and the installed app's signing identity.
-    private var session: MPNowPlayingSession?
+    /// Binds the app's Now Playing state to its AVPlayer. `MPNowPlayingSession`
+    /// is the iOS 16+ API for it; on iOS 15 the shared centers are used.
+    private var sessionStorage: AnyObject?
+
+    @available(iOS 16.0, *)
+    private var session: MPNowPlayingSession? {
+        get { sessionStorage as? MPNowPlayingSession }
+        set { sessionStorage = newValue }
+    }
     #endif
 
     /// Where metadata is published. With a session this must be the session's
     /// own center — the default center is not associated with it.
     private var infoCenter: MPNowPlayingInfoCenter {
         #if os(iOS)
-        if let session { return session.nowPlayingInfoCenter }
+        if #available(iOS 16.0, *), let session { return session.nowPlayingInfoCenter }
         #endif
         return .default()
     }
@@ -37,7 +38,7 @@ final class NowPlayingManager {
     /// outside the session.
     private var commandCenter: MPRemoteCommandCenter {
         #if os(iOS)
-        if let session { return session.remoteCommandCenter }
+        if #available(iOS 16.0, *), let session { return session.remoteCommandCenter }
         #endif
         return .shared()
     }
@@ -56,6 +57,7 @@ final class NowPlayingManager {
     /// a refusal means this install cannot activate a session at all, which
     /// happens with some re-signed builds; the shared centers then take over
     /// so the lock screen and Control Center keep their controls.
+    @available(iOS 16.0, *)
     private func reclaimSessionIfNeeded(whilePlaying playing: Bool) {
         guard let session, !session.isActive, !activationAttemptInFlight,
               Date().timeIntervalSince(lastActivationAttempt) >= Self.activationRetryInterval
@@ -73,6 +75,7 @@ final class NowPlayingManager {
 
     /// Gives up the session: commands move to `MPRemoteCommandCenter.shared()`
     /// and the current metadata is republished on the default info center.
+    @available(iOS 16.0, *)
     private func fallBackToSharedCenters() {
         guard session != nil, let player else { return }
         session = nil
@@ -90,13 +93,15 @@ final class NowPlayingManager {
     func attach(to player: PlayerService, avPlayer: AVPlayer? = nil) {
         self.player = player
         #if os(iOS)
-        if let avPlayer {
-            let session = MPNowPlayingSession(players: [avPlayer])
-            // We publish the full dictionary ourselves (elapsed time, queue
-            // count, artwork), which the automatic publisher would omit.
-            session.automaticallyPublishesNowPlayingInfo = false
-            self.session = session
-            session.becomeActiveIfPossible { _ in }
+        if #available(iOS 16.0, *) {
+            if let avPlayer {
+                let session = MPNowPlayingSession(players: [avPlayer])
+                // We publish the full dictionary ourselves (elapsed time, queue
+                // count, artwork), which the automatic publisher would omit.
+                session.automaticallyPublishesNowPlayingInfo = false
+                self.session = session
+                session.becomeActiveIfPossible { _ in }
+            }
         }
         #endif
         registerRemoteCommands(for: player)
@@ -225,7 +230,7 @@ final class NowPlayingManager {
         // A session can lose its active slot while playback was stopped;
         // claim it again as soon as a new track is put up. The player may not
         // be audible yet, so a refusal here is not held against the session.
-        reclaimSessionIfNeeded(whilePlaying: false)
+        if #available(iOS 16.0, *) { reclaimSessionIfNeeded(whilePlaying: false) }
         #endif
         info = [
             MPMediaItemPropertyTitle: track.name,
@@ -262,7 +267,7 @@ final class NowPlayingManager {
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
         #if os(iOS)
         // Resuming the same track publishes through here, not updateMetadata.
-        if rate > 0 { reclaimSessionIfNeeded(whilePlaying: true) }
+        if #available(iOS 16.0, *), rate > 0 { reclaimSessionIfNeeded(whilePlaying: true) }
         #endif
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         info[MPNowPlayingInfoPropertyPlaybackRate] = rate

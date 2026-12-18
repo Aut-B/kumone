@@ -88,3 +88,59 @@ public enum Platform {
     }
 }
 #endif
+
+
+import os
+import SwiftUI
+
+// MARK: - iOS 15 compatibility shims
+//
+// `ContinuousClock`, `OSAllocatedUnfairLock`, `Duration` and Swift `Regex`
+// are iOS 16+. The deployment target is iOS 15, so these drop-in stand-ins
+// keep call sites' shapes unchanged.
+
+struct CompatInstant: Sendable, Hashable, Equatable, Comparable {
+    let date: Date
+    init() { self.date = Date() }
+    static var now: CompatInstant { CompatInstant() }
+    static func < (lhs: CompatInstant, rhs: CompatInstant) -> Bool { lhs.date < rhs.date }
+    func duration(to other: CompatInstant) -> TimeInterval {
+        other.date.timeIntervalSince(self.date)
+    }
+}
+
+struct CompatElapsed: Sendable { let milliseconds: Int }
+
+extension CompatInstant {
+    static func - (lhs: CompatInstant, rhs: CompatInstant) -> CompatElapsed {
+        CompatElapsed(milliseconds: Int((lhs.date.timeIntervalSince(rhs.date) * 1000).rounded()))
+    }
+}
+
+enum CompatClock {
+    static var now: CompatInstant { .now }
+    typealias Instant = CompatInstant
+}
+
+final class CompatUnfairLock<Value>: @unchecked Sendable {
+    private var value: Value
+    private var unfairLock = os_unfair_lock()
+    init(initialState: Value) { self.value = initialState }
+    func withLock<T>(_ body: (inout Value) throws -> T) rethrows -> T {
+        os_unfair_lock_lock(&unfairLock)
+        defer { os_unfair_lock_unlock(&unfairLock) }
+        return try body(&value)
+    }
+}
+
+struct CompatViewThatFits<Wide: View, Narrow: View>: View {
+    @ViewBuilder var wide: () -> Wide
+    @ViewBuilder var narrow: () -> Narrow
+    var body: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            ViewThatFits(in: .horizontal) { wide(); narrow() }
+        } else {
+            wide()
+        }
+    }
+}

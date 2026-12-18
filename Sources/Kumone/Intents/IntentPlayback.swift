@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Why a Siri / Shortcuts request could not be carried out, phrased to be
@@ -233,3 +234,4 @@ enum IntentPlayback {
         return IntentMediaMatcher.suggestionOrder(account.userPlaylists, ownerID: account.profile?.userId)
     }
 }
+#endif

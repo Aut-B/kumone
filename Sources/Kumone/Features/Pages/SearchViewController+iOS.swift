@@ -847,7 +847,7 @@ private final class HotSearchCell: UICollectionViewCell {
 /// the system paste control reads it without a paste prompt.
 private final class ClipboardLinkCell: UICollectionViewCell {
     var onPaste: ((String) -> Void)?
-    private var pasteControl: UIPasteControl!
+    private var pasteControl: UIButton!
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -874,17 +874,19 @@ private final class ClipboardLinkCell: UICollectionViewCell {
         texts.axis = .vertical
         texts.spacing = 2
 
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconAndLabel
-        configuration.cornerStyle = .capsule
-        configuration.baseBackgroundColor = NativeTheme.accent
-        configuration.baseForegroundColor = .white
-        pasteControl = UIPasteControl(configuration: configuration)
-        pasteControl.target = self
-        pasteControl.translatesAutoresizingMaskIntoConstraints = false
-        pasteControl.accessibilityIdentifier = "clipboardLinkPaste"
-        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier,
-                                                                              UTType.plainText.identifier])
+        // `UIPasteControl` is iOS 16+; on iOS 15 a plain button reads the
+        // pasteboard (the system shows its one-time paste prompt).
+        let pasteButton = UIButton(type: .system)
+        pasteButton.setTitle(String(localized: "粘贴"), for: .normal)
+        pasteButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        pasteButton.backgroundColor = NativeTheme.accent
+        pasteButton.setTitleColor(.white, for: .normal)
+        pasteButton.layer.cornerRadius = 17
+        pasteButton.layer.cornerCurve = .continuous
+        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
+        pasteButton.translatesAutoresizingMaskIntoConstraints = false
+        pasteButton.accessibilityIdentifier = "clipboardLinkPaste"
+        pasteControl = pasteButton
 
         let row = UIStackView(arrangedSubviews: [icon, texts, pasteControl])
         row.spacing = 12
@@ -899,6 +901,10 @@ private final class ClipboardLinkCell: UICollectionViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func pasteTapped() {
+        if let text = UIPasteboard.general.string, !text.isEmpty { onPaste?(text) }
+    }
 
     override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool { true }
 

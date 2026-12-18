@@ -45,7 +45,7 @@ final class EngineQueueHandoff: @unchecked Sendable {
 
     private let queue: DispatchQueue
     let budget: DispatchTimeInterval
-    private let stall = OSAllocatedUnfairLock(initialState: Stall())
+    private let stall = CompatUnfairLock(initialState: Stall())
 
     private struct Stall {
         /// When a main-thread wait last ran out with the queue still busy.

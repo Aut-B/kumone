@@ -698,15 +698,3 @@ final class QueueOrderSelector {
         }
     }
 }
-
-extension Duration {
-    /// Wall-clock milliseconds, for the timing the queue-order code reports.
-    ///
-    /// `ContinuousClock` is the right clock for "did this block the main
-    /// actor": it does not stop when the machine sleeps and it is not
-    /// adjustable, so a number measured here is the number the user waited.
-    var milliseconds: Double {
-        let parts = components
-        return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
-    }
-}

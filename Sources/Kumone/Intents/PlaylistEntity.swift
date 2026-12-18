@@ -1,3 +1,4 @@
+#if os(macOS)
 #if canImport(AppIntents)
 import AppIntents
 
@@ -44,4 +45,5 @@ public struct PlaylistEntityQuery: EntityStringQuery {
         await IntentPlayback.accountPlaylists().map(PlaylistEntity.init)
     }
 }
+#endif
 #endif

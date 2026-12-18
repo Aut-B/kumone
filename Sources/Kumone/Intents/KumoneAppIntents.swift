@@ -1,3 +1,4 @@
+#if os(macOS)
 #if canImport(AppIntents)
 import AppIntents
 
@@ -205,4 +206,5 @@ public struct LikeCurrentSongIntent: AppIntent {
         }
     }
 }
+#endif
 #endif

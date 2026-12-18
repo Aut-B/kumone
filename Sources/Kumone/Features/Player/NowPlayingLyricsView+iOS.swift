@@ -770,7 +770,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func scheduleResume() {
         resumeTask?.cancel()
         resumeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, let self else { return }
             self.isUserScrolling = false
             // The immersive column glides back to the sung line at once;
@@ -792,7 +792,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func scheduleSettle() {
         settleTask?.cancel()
         settleTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(nanoseconds: 120_000_000)
             guard !Task.isCancelled, let self else { return }
             self.settleTask = nil
             self.isSettling = false
@@ -814,7 +814,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func scheduleSelectionTimeout() {
         selectionTimeoutTask?.cancel()
         selectionTimeoutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard !Task.isCancelled, let self, self.selectedIndex != nil else { return }
             self.returnToActiveLine()
         }

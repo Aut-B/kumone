@@ -1,3 +1,4 @@
+#if os(macOS)
 #if canImport(AppIntents)
 import AppIntents
 import Combine
@@ -28,4 +29,5 @@ public enum AppShortcutsRegistration {
             .sink { _ in provider.updateAppShortcutParameters() }
     }
 }
+#endif
 #endif

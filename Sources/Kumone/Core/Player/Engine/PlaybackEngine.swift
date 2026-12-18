@@ -104,12 +104,12 @@ final class PlaybackEngine: @unchecked Sendable {
     private let queue: DispatchQueue
     /// The main thread's only way to wait on `queue`; see `EngineQueueHandoff`.
     private let handoff: EngineQueueHandoff
-    private let outputVolumeMirror = OSAllocatedUnfairLock<Float>(initialState: 1)
+    private let outputVolumeMirror = CompatUnfairLock<Float>(initialState: 1)
     /// The last answers the main thread got, for when the queue cannot answer
     /// in time. Written on whichever side learns the value first: the queue
     /// when a getter runs, the caller when it already knows (a loaded file's
     /// duration). Only ever a fallback — no decision is made from it.
-    private let readMirror = OSAllocatedUnfairLock(initialState: ReadMirror())
+    private let readMirror = CompatUnfairLock(initialState: ReadMirror())
     private struct ReadMirror {
         var positions: [Deck: TimeInterval] = [:]
         var durations: [Deck: TimeInterval] = [:]
@@ -170,7 +170,7 @@ final class PlaybackEngine: @unchecked Sendable {
                 faderMirror.withLock { $0 = newValue }
             }
         }
-        private let faderMirror = OSAllocatedUnfairLock<Float>(initialState: 1)
+        private let faderMirror = CompatUnfairLock<Float>(initialState: 1)
         let timePitch = AVAudioUnitTimePitch()
         /// Band layout — fixed at init, see `EQBand`.
         let eq = AVAudioUnitEQ(numberOfBands: DeckChain.bandCount)
