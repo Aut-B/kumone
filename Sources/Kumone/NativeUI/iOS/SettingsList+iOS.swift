@@ -450,7 +450,9 @@ final class SettingsToggleCell: UICollectionViewListCell {
             if #available(iOS 15.4, *) {
                 accessories.insert(.detail(displayed: .always, actionHandler: tap), at: 0)
             } else {
-                accessories.insert(.detail(displayed: .always), at: 0)
+                // `detail(displayed:actionHandler:)` is iOS 15.4+; the row's
+                // didSelect still calls tapAction, so show a chevron instead.
+                accessories.insert(.disclosureIndicator(), at: 0)
             }
         }
         if row.reorderable { accessories.append(.reorder(displayed: .always)) }
