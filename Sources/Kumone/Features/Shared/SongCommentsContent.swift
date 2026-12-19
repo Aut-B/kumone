@@ -241,6 +241,59 @@ final class SongCommentsContent: ObservableObject {
         update(&hot)
         update(&latest)
     }
+    // MARK: - Bilibili backend (0.3.38 graft)
+
+    private func bilibiliAID(for track: Track) async throws -> Int {
+        if let bilibiliAID { return bilibiliAID }
+        if let aid = BilibiliComments.aid(for: track) {
+            bilibiliAID = aid
+            return aid
+        }
+        guard let bvid = BilibiliComments.bvid(for: track) else {
+            throw NSError(domain: "BilibiliComments", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "B站视频缺少 BV 号"])
+        }
+        let aid = try await BilibiliComments.resolveAID(bvid: bvid, using: session)
+        bilibiliAID = aid
+        return aid
+    }
+
+    private func loadBilibiliFirstPage(track: Track, generation: Int) async throws {
+        let aid = try await bilibiliAID(for: track)
+        try Task.checkCancellation()
+        // 6S 上串行的两趟请求翻倍首评等待；并发拿热门 + 最新。
+        async let hotTask = BilibiliComments.fetchPage(
+            oid: aid, page: 1, pageSize: pageSize, sort: .hot, using: session)
+        async let latestTask = BilibiliComments.fetchPage(
+            oid: aid, page: 1, pageSize: pageSize, sort: .time, using: session)
+        let hotPage = try? await hotTask
+        let latestPage = try await latestTask
+        guard generation == self.generation else { return }
+        var hotIDs: Set<Int> = []
+        var latestIDs: Set<Int> = []
+        let hotComments = (hotPage?.hot ?? []).filter { hotIDs.insert($0.id).inserted }
+        let latestComments = latestPage.latest.filter { latestIDs.insert($0.id).inserted }
+        self.hotIDs = hotIDs
+        self.latestIDs = latestIDs
+        hot = hotComments
+        latest = latestComments
+        total = latestPage.total > 0 ? latestPage.total : (hotPage?.total ?? 0)
+        nextPage = 2
+        hasMore = latestPage.more && !latestComments.isEmpty
+        phase = .loaded
+    }
+
+    private func loadBilibiliMore(track: Track, generation: Int) async throws {
+        let aid = try await bilibiliAID(for: track)
+        let page = try await BilibiliComments.fetchPage(
+            oid: aid, page: nextPage, pageSize: pageSize, sort: .time, using: session)
+        guard generation == self.generation else { return }
+        let fresh = page.latest.filter { latestIDs.insert($0.id).inserted }
+        latest.append(contentsOf: fresh)
+        if page.total > 0 { total = page.total }
+        nextPage += 1
+        hasMore = page.more && !fresh.isEmpty
+    }
 }
 
 /// The replies under one comment (楼层): the comment itself, then its
@@ -352,57 +405,5 @@ final class CommentFloorContent: ObservableObject {
         }
     }
 
-    // MARK: - Bilibili backend (0.3.38 graft)
 
-    private func bilibiliAID(for track: Track) async throws -> Int {
-        if let bilibiliAID { return bilibiliAID }
-        if let aid = BilibiliComments.aid(for: track) {
-            bilibiliAID = aid
-            return aid
-        }
-        guard let bvid = BilibiliComments.bvid(for: track) else {
-            throw NSError(domain: "BilibiliComments", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "B站视频缺少 BV 号"])
-        }
-        let aid = try await BilibiliComments.resolveAID(bvid: bvid, using: session)
-        bilibiliAID = aid
-        return aid
-    }
-
-    private func loadBilibiliFirstPage(track: Track, generation: Int) async throws {
-        let aid = try await bilibiliAID(for: track)
-        try Task.checkCancellation()
-        // 6S 上串行的两趟请求翻倍首评等待；并发拿热门 + 最新。
-        async let hotTask = BilibiliComments.fetchPage(
-            oid: aid, page: 1, pageSize: pageSize, sort: .hot, using: session)
-        async let latestTask = BilibiliComments.fetchPage(
-            oid: aid, page: 1, pageSize: pageSize, sort: .time, using: session)
-        let hotPage = try? await hotTask
-        let latestPage = try await latestTask
-        guard generation == self.generation else { return }
-        var hotIDs: Set<Int> = []
-        var latestIDs: Set<Int> = []
-        let hotComments = (hotPage?.hot ?? []).filter { hotIDs.insert($0.id).inserted }
-        let latestComments = latestPage.latest.filter { latestIDs.insert($0.id).inserted }
-        self.hotIDs = hotIDs
-        self.latestIDs = latestIDs
-        hot = hotComments
-        latest = latestComments
-        total = latestPage.total > 0 ? latestPage.total : (hotPage?.total ?? 0)
-        nextPage = 2
-        hasMore = latestPage.more && !latestComments.isEmpty
-        phase = .loaded
-    }
-
-    private func loadBilibiliMore(track: Track, generation: Int) async throws {
-        let aid = try await bilibiliAID(for: track)
-        let page = try await BilibiliComments.fetchPage(
-            oid: aid, page: nextPage, pageSize: pageSize, sort: .time, using: session)
-        guard generation == self.generation else { return }
-        let fresh = page.latest.filter { latestIDs.insert($0.id).inserted }
-        latest.append(contentsOf: fresh)
-        if page.total > 0 { total = page.total }
-        nextPage += 1
-        hasMore = page.more && !fresh.isEmpty
-    }
 }
