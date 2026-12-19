@@ -1,6 +1,7 @@
 #if os(iOS)
 import Combine
 import ObjectiveC
+import SwiftUI
 import UIKit
 
 /// iPhone tabs.
