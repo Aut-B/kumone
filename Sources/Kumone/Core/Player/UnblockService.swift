@@ -57,13 +57,32 @@ enum UnblockService {
         builtInProviders.first { $0.id == id }
     }
 
+    /// Short timeout (5s) + one retry over http for transient failures, so a
+    /// wedged pyncmd call doesn't stall playback for 10s.
     fileprivate static func pyncmd(_ track: Track) async throws -> ResolvedAudioSource {
-        let urlString = "https://music-api.gdstudio.xyz/api.php?types=url&source=\(Upstream.tag)&id=\(track.id)&br=320"
-        let data = try await httpClient.data(
-            from: urlString,
-            source: .pyncmd,
-            operation: "resolve"
-        )
+        let base = "music-api.gdstudio.xyz/api.php?types=url&source=\(Upstream.tag)&id=\(track.id)&br=320"
+        let candidates = ["https://\(base)", "http://\(base)"]
+        var lastError: Error = AudioSourceProviderError.invalidResponse
+        for (index, urlString) in candidates.enumerated() {
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                let data = try await httpClient.data(
+                    from: urlString,
+                    source: .pyncmd,
+                    operation: "resolve",
+                    timeout: 5
+                )
+                return try decodePyncmd(data)
+            } catch {
+                lastError = error
+                guard isTransientPyncmdError(error), index == 0 else { throw error }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        throw lastError
+    }
+
+    private static func decodePyncmd(_ data: Data) throws -> ResolvedAudioSource {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AudioSourceProviderError.invalidResponse
         }
@@ -77,6 +96,18 @@ enum UnblockService {
             throw AudioSourceProviderError.invalidURL
         }
         return ResolvedAudioSource(id: .pyncmd, displayName: AudioSourceID.pyncmd.displayName, url: url)
+    }
+
+    private static func isTransientPyncmdError(_ error: Error) -> Bool {
+        if let e = error as? AudioSourceError {
+            switch e {
+            case .httpStatus(let code): return code == 429 || (500..<600).contains(code)
+            case .transport: return true
+            default: return false
+            }
+        }
+        if let u = error as? URLError { return u.code != .cancelled }
+        return false
     }
 
     private static func logFailure(source: AudioSourceID, operation: String, error: Error) {

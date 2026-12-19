@@ -250,7 +250,18 @@ final class NowPlayingManager {
         artworkTask?.cancel()
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
         // needs high-resolution art to engage.
-        guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
+        // NetEase CDN resizes via `?param=`; plugin / Bilibili artwork URLs
+        // must be used as-is (the param would break them). This also gives
+        // plugin / Bilibili tracks a lock-screen cover.
+        guard let picUrl = track.album.picUrl else { return }
+        let artworkURL: URL?
+        if let host = URL(string: picUrl)?.host,
+           host.hasSuffix("126.net") || host.hasSuffix("163.com") {
+            artworkURL = picUrl.resizedImageURL(1024)
+        } else {
+            artworkURL = URL(string: picUrl)
+        }
+        guard let url = artworkURL else { return }
         artworkTask = Task { [weak self] in
             let apply: ImageCache.CachedImageHandler = { [weak self] image in
                 guard let self, !Task.isCancelled else { return }

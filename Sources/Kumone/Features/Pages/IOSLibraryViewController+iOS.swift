@@ -17,6 +17,9 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case liked(Int)
         case daily, recents, collections, cloud
         case podcasts
+        case plugins
+        case unifiedShortVideo
+        case shortVideoFavorites
         case playlist(id: Int, section: Section)
     }
 
@@ -92,7 +95,8 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         snapshot.appendItems([account.profile == nil ? .login : .profile], toSection: .account)
 
         snapshot.appendSections([.downloads])
-        snapshot.appendItems([.downloaded, .podcasts], toSection: .downloads)
+        snapshot.appendItems([.downloaded, .podcasts, .plugins, .unifiedShortVideo, .shortVideoFavorites],
+                             toSection: .downloads)
 
         var lookup: [Int: PlaylistSummary] = [:]
         if account.hasAuthCookie {
@@ -209,6 +213,9 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .collections: return (String(localized: "我的收藏"), "star.fill")
         case .podcasts: return (String(localized: "播客"), "mic.fill")
         case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
+        case .plugins: return (String(localized: "插件"), "puzzlepiece.extension.fill")
+        case .unifiedShortVideo: return (String(localized: "统一收藏"), "bookmark.fill")
+        case .shortVideoFavorites: return (String(localized: "抖音 / TikTok 收藏"), "video.fill")
         default: return ("", "circle")
         }
     }
@@ -234,6 +241,9 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case .collections: destination = .collections
         case .podcasts: destination = .podcasts
         case .cloud: destination = .cloud
+        case .plugins: destination = .plugins
+        case .unifiedShortVideo: destination = .unifiedShortVideo
+        case .shortVideoFavorites: destination = .shortVideoFavorites(.douyin)
         case .playlist(let id, _): destination = .playlist(id)
         case .profile, .syncedLogins: destination = nil
         }

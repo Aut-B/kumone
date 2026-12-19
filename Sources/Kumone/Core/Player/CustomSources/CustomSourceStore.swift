@@ -426,7 +426,11 @@ extension Array {
 enum AudioSourceLineup {
     /// Enabled sources, built-in and custom, in the user's order.
     static func current() -> [any AudioSourceProvider] {
-        CustomSourceStore.shared.unblockProviders(quality: SettingsManager.shared.audioQuality)
+        var providers = CustomSourceStore.shared.unblockProviders(quality: SettingsManager.shared.audioQuality)
+        if PluginManager.shared.plugins.contains(where: { $0.enabled }) {
+            providers.append(PluginAudioSourceProvider(quality: SettingsManager.shared.audioQuality))
+        }
+        return providers
     }
 }
 

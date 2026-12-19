@@ -39,9 +39,27 @@ enum DestinationControllers {
             return PodcastRadioViewController(radioID: id)
         case .localPlaylist(let playlist):
             #if os(iOS)
-            return UIHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist))
+            return UIHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist).environmentObject(PlayerService.shared))
             #else
-            return NSHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist))
+            return NSHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist).environmentObject(PlayerService.shared))
+            #endif
+        case .plugins:
+            #if os(iOS)
+            return UIHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
+            #else
+            return NSHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
+            #endif
+        case .unifiedShortVideo:
+            #if os(iOS)
+            return UIHostingController(rootView: UnifiedShortVideoFavoritesView())
+            #else
+            return NSHostingController(rootView: UnifiedShortVideoFavoritesView())
+            #endif
+        case .shortVideoFavorites(let platform):
+            #if os(iOS)
+            return UIHostingController(rootView: ShortVideoFavoritesView(platform: platform))
+            #else
+            return NSHostingController(rootView: ShortVideoFavoritesView(platform: platform))
             #endif
         }
     }

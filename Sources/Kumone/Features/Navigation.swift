@@ -40,6 +40,12 @@ enum Destination: Hashable {
     case radio(Int)
     /// A local (imported plugin) playlist.
     case localPlaylist(ImportedPlaylist)
+    /// MusicFree-style plugin manager.
+    case plugins
+    /// Unified short-video (Douyin + TikTok) favorites.
+    case unifiedShortVideo
+    /// Per-platform short-video favorites.
+    case shortVideoFavorites(ShortVideoPlatform)
 }
 
 extension Array where Element == Destination {

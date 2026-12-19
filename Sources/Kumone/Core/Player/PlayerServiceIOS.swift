@@ -974,18 +974,59 @@ final class PlayerService: ObservableObject {
             lastRefusalCode = code
         }
 
+        // JS plugin tracks: resolve through the plugin's getMediaSource instead.
+        var pluginHeaders: [String: String]?
+        if let plugin = track.plugin,
+           let itemData = plugin.rawJSON.data(using: .utf8),
+           let itemDict = (try? JSONSerialization.jsonObject(with: itemData)) as? [String: Any],
+           let item = PluginMusicItem(normalizing: itemDict, platform: plugin.platform) {
+            let source: PluginMediaSource? = await withTaskGroup(of: PluginMediaSource?.self) { group in
+                group.addTask {
+                    await PluginManager.shared.getMediaSource(
+                        platform: plugin.platform,
+                        item: item,
+                        quality: SettingsManager.shared.audioQuality.pluginQuality
+                    )
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            guard generation == resolveGeneration else { return }
+            resolvedURL = source?.url
+            pluginHeaders = source?.headers
+            if resolvedURL == nil {
+                lastResolveFailure = source?.failureReason
+                    ?? String(localized: "插件未能取得播放地址")
+            }
+            // Bilibili CDN hosts check referer/UA on direct links.
+            if let host = resolvedURL?.host,
+               host.contains("bilivideo.com") || host.contains("upos"),
+               pluginHeaders == nil || pluginHeaders!.isEmpty {
+                pluginHeaders = [
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.90 Safari/537.36",
+                    "Referer": "https://www.bilibili.com/",
+                ]
+            }
+            data = nil
+        }
+
         // The service refused, or offers only a trial: a copy already cached,
         // of the service's own at another quality or of a third-party source,
         // plays before third-party sources are asked again. Trials are never
         // cached, so a cached copy of a trial song is the whole song.
-        if resolvedURL == nil || data?.freeTrialInfo != nil, cacheEnabled,
+        if track.plugin == nil, resolvedURL == nil || data?.freeTrialInfo != nil, cacheEnabled,
            await loadFallbackCache(for: track, generation: generation, allowsUnblock: allowsUnblock, resumeAt: resumeAt) {
             return
         }
         guard generation == resolveGeneration else { return }
 
         // The service refused — try third-party sources (unblock-style).
-        if resolvedURL == nil || data?.freeTrialInfo != nil, allowsUnblock {
+        if track.plugin == nil, resolvedURL == nil || data?.freeTrialInfo != nil, allowsUnblock {
             if await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) { return }
         }
         guard generation == resolveGeneration else { return }
@@ -1001,7 +1042,7 @@ final class PlayerService: ObservableObject {
             isTrial = true
             ToastCenter.shared.show(String(localized: "VIP 歌曲，当前为试听片段"))
         }
-        _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
+        _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt, headers: pluginHeaders)
     }
 
     private func resolveAndLoadUnblocked(
@@ -1073,7 +1114,8 @@ final class PlayerService: ObservableObject {
         url: URL,
         durationMS: Int?,
         generation: Int,
-        resumeAt: TimeInterval = 0
+        resumeAt: TimeInterval = 0,
+        headers: [String: String]? = nil
     ) async -> ResolvedURLLoadResult {
         // Skip a CDN host that just failed to connect (see CDNHost).
         let remote = CDNHost.preferred(for: url)
@@ -1082,7 +1124,7 @@ final class PlayerService: ObservableObject {
                                          generation: generation, resumeAt: resumeAt)
         }
 
-        var asset = AVURLAsset(url: remote)
+        var asset = AVURLAsset(url: remote, options: Self.assetOptions(headers: headers))
         var resourceLoader: CachingAudioResourceLoader?
         if SettingsManager.shared.enableAudioCache, !isTrial {
             let cacheLimitMB = await SettingsManager.shared.effectiveAudioCacheSizeMB()
@@ -1125,6 +1167,13 @@ final class PlayerService: ObservableObject {
             resourceLoader: resourceLoader,
             resumeAt: resumeAt
         )
+    }
+
+    /// Custom request headers (B站 CDN rejects direct links without a browser
+    /// UA and a referer) travel in the asset's options.
+    private static func assetOptions(headers: [String: String]?) -> [String: Any] {
+        guard let headers, !headers.isEmpty else { return [:] }
+        return ["AVURLAssetHTTPHeaderFieldsKey": headers]
     }
 
     private func loadFallbackCache(
