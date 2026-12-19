@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct ArtistRef: Codable, Hashable, Identifiable {
@@ -61,6 +62,8 @@ struct Track: Codable, Hashable, Identifiable {
     /// The podcast an episode belongs to (#133), when known: the page its
     /// radio links open. Nil for songs.
     let radioID: Int?
+    /// Set when this track comes from a MusicFree-style JS plugin.
+    let plugin: PluginTrackInfo?
 
     var artistNames: String { artists.map(\.name).joined(separator: " / ") }
     var duration: TimeInterval { TimeInterval(durationMS) / 1000 }
@@ -76,12 +79,14 @@ struct Track: Codable, Hashable, Identifiable {
         // Kumone's own key, kept with a saved queue; not a service field.
         case programID = "kumoneProgramId"
         case radioID = "kumoneRadioId"
+        case plugin
     }
 
     init(id: Int, name: String, artists: [ArtistRef], album: AlbumRef, durationMS: Int,
          alias: [String] = [], transNames: [String] = [], fee: Int = 0, mvID: Int = 0,
          trackNo: Int = 0, disc: String? = nil, noCopyright: Bool = false, isCloud: Bool = false,
-         embeddedPrivilege: TrackPrivilege? = nil, programID: Int? = nil, radioID: Int? = nil) {
+         embeddedPrivilege: TrackPrivilege? = nil, programID: Int? = nil, radioID: Int? = nil,
+         plugin: PluginTrackInfo? = nil) {
         self.id = id
         self.name = name
         self.artists = artists
@@ -98,6 +103,60 @@ struct Track: Codable, Hashable, Identifiable {
         self.embeddedPrivilege = embeddedPrivilege
         self.programID = programID
         self.radioID = radioID
+        self.plugin = plugin
+    }
+
+    var isPluginTrack: Bool { plugin != nil }
+
+    /// Minimal Track for native Netease fallback resolution of plugin items
+    /// whose id is a NetEase song id (pyncmd/unblock matching).
+    init(fallbackNeteaseID: Int, name: String, artist: String) {
+        id = fallbackNeteaseID
+        self.name = name
+        artists = [ArtistRef(id: 0, name: artist)]
+        album = AlbumRef(id: 0, name: "", picUrl: nil)
+        durationMS = 0
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        programID = nil
+        radioID = nil
+        plugin = nil
+    }
+
+    /// Builds a Track wrapper around a plugin search result.
+    init(pluginItem: PluginMusicItem) {
+        let digest = SHA256.hash(data: Data(pluginItem.id.utf8))
+        let numeric = digest.withUnsafeBytes { raw in
+            raw.loadUnaligned(as: UInt64.self) & 0x7FFF_FFFF_FFFF_FFFF
+        }
+        id = Int(truncatingIfNeeded: numeric)
+        name = pluginItem.title
+        artists = [ArtistRef(id: 0, name: pluginItem.artist)]
+        album = AlbumRef(id: 0, name: pluginItem.album, picUrl: pluginItem.artwork)
+        durationMS = pluginItem.durationMS
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+        programID = nil
+        radioID = nil
+        plugin = PluginTrackInfo(
+            platform: pluginItem.platform,
+            itemID: pluginItem.itemID,
+            rawJSON: pluginItem.rawJSON
+        )
     }
 
     init(from decoder: Decoder) throws {
@@ -124,6 +183,7 @@ struct Track: Codable, Hashable, Identifiable {
         embeddedPrivilege = try? c.decode(TrackPrivilege.self, forKey: .privilege)
         programID = try? c.decode(Int.self, forKey: .programID)
         radioID = try? c.decode(Int.self, forKey: .radioID)
+        plugin = try? c.decode(PluginTrackInfo.self, forKey: .plugin)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -144,6 +204,7 @@ struct Track: Codable, Hashable, Identifiable {
         try c.encodeIfPresent(embeddedPrivilege, forKey: .privilege)
         try c.encodeIfPresent(programID, forKey: .programID)
         try c.encodeIfPresent(radioID, forKey: .radioID)
+        try c.encodeIfPresent(plugin, forKey: .plugin)
     }
 
     /// A podcast episode rather than a song.

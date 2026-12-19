@@ -24,6 +24,7 @@ enum PlaySource: Codable, Equatable {
     case artist(Int)
     case daily
     case cloud
+    case plugins
     case none
 
     var sourceID: Int {
@@ -46,6 +47,8 @@ struct PlayContext: Codable, Hashable {
         case playlist, album, artist
         /// Fixed per-account entry points, each reloaded from its own API.
         case daily, cloud, recents, heartbeat, fm
+        /// MusicFree-style JS plugin queues.
+        case plugins
     }
 
     let kind: Kind
@@ -64,6 +67,8 @@ struct PlayContext: Codable, Hashable {
     static func artist(id: Int, name: String) -> PlayContext {
         .init(kind: .artist, id: id, name: name)
     }
+
+    static func plugins(name: String) -> PlayContext { .init(kind: .plugins, id: 0, name: name) }
 
     static var daily: PlayContext { .init(kind: .daily, id: 0, name: String(localized: "每日推荐")) }
     static var cloud: PlayContext { .init(kind: .cloud, id: 0, name: String(localized: "音乐云盘")) }
