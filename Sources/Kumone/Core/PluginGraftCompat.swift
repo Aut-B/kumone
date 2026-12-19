@@ -75,3 +75,14 @@ struct DestinationLink<Label: View>: View {
         }
     }
 }
+
+private struct OpenDestinationKey: EnvironmentKey {
+    static let defaultValue: (Destination) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var openDestination: (Destination) -> Void {
+        get { self[OpenDestinationKey.self] }
+        set { self[OpenDestinationKey.self] = newValue }
+    }
+}
