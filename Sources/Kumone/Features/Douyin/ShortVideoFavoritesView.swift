@@ -444,6 +444,11 @@ struct ShortVideoFavoritesView: View {
     // MARK: - 操作
 
     private func play(_ video: ShortVideo) {
+        // 0.4.2 UIKit 外壳承载 SwiftUI：按钮回调不保证在主线程，PlayerService 是 @MainActor
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.play(video) }
+            return
+        }
         guard let item = video.pluginItem else { return }
         let track = Track(pluginItem: item)
         PlayerService.shared.repeatMode = .one
@@ -455,6 +460,10 @@ struct ShortVideoFavoritesView: View {
     }
 
     private func playAll() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.playAll() }
+            return
+        }
         let tracks = collector.videos.compactMap { $0.pluginItem }.map { Track(pluginItem: $0) }
         guard !tracks.isEmpty else { return }
         PlayerService.shared.repeatMode = .all

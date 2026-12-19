@@ -15,7 +15,8 @@ struct PluginAudioSourceProvider: AudioSourceProvider {
             PluginManager.shared.plugins.filter { $0.enabled }.map { ($0.platform, $0.name) }
         }
         for plugin in installed {
-            let found = try? await PluginManager.shared.search(platform: plugin.platform, query: keyword, page: 0)
+            // 插件的 search page 从 1 起（0 在部分插件里返回异常/空），逐插件兜底不让单个插件拖垮整条链路
+            let found = try? await PluginManager.shared.search(platform: plugin.platform, query: keyword, page: 1)
             guard let items = found?.items else { continue }
             for item in items {
                 guard AudioSourceTrackMatcher.matches(track: track, title: item.title,

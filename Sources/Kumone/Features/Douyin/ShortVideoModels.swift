@@ -251,8 +251,12 @@ enum ShortVideoMerge {
             if var existing = byKey[key] {
                 let winner = video.touch > existing.touch ? video : existing
                 var merged = winner
-                if merged.playURL.isEmpty { merged.playURL = existing.playURL }
-                if merged.playURL.isEmpty { merged.playURL = video.playURL }
+                // 同步过来的条目可能带空串/非法直链；只取真正可用的 URL，补不上就置空，
+                // 由返回处的过滤把它标为无效而不进播放（避免一播就崩）。
+                if Self.usableURL(merged.playURL) == nil {
+                    merged.playURL = Self.usableURL(existing.playURL)
+                        ?? Self.usableURL(video.playURL) ?? ""
+                }
                 if (merged.videoID ?? "").isEmpty { merged.videoID = existing.videoID }
                 if (merged.videoID ?? "").isEmpty { merged.videoID = video.videoID }
                 byKey[key] = merged
@@ -262,7 +266,17 @@ enum ShortVideoMerge {
             }
         }
 
-        return order.compactMap { byKey[$0] }
+        // 没有可用直链的条目不进合并结果：同步后播放会跳过它并给提示，而不是崩。
+        return order.compactMap { byKey[$0] }.filter { !$0.playURL.isEmpty }
+    }
+
+    private static func usableURL(_ string: String) -> String? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || scheme == "file" else { return nil }
+        return trimmed
     }
 }
 

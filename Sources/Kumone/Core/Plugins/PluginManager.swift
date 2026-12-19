@@ -326,13 +326,19 @@ final class PluginManager: ObservableObject {
                 fallback: direct,
                 capturedAt: (itemObject["updatedAt"] as? NSNumber)?.doubleValue ?? 0
             )
-            // resolvedSource 的 url 是非 Optional（resolve 内部必兜底回直链），
-            // 不需要 binding；直接按策略决定是否顺手落盘。
+            // 空/非法直链不再强制解包：安全返回 nil + 原因，跳过该条并给可读提示
+            guard let resolvedURL = resolved.url else {
+                return PluginMediaSource(
+                    url: nil,
+                    headers: nil,
+                    failureReason: resolved.failureReason ?? "直链无效已跳过"
+                )
+            }
             if ShortVideoCachePolicy.load(for: shortVideo).isCachingEnabled {
                 ShortVideoMediaCache.shared.cacheOne(
                     platform: shortVideo,
                     id: item.itemID,
-                    url: resolved.url
+                    url: resolvedURL
                 )
             }
             // #388b 取证：把「最终交给播放器的地址与请求头」落一行证据，
@@ -340,7 +346,7 @@ final class PluginManager: ObservableObject {
             // 391 补强：ua= 改成 uaKind（app|web）+ 前 6 位，并补 hdrs 键名清单
             // 与 cookieLen，与 resolve 行同款（键名短化，只记不记值）。
             ShortVideoPlaybackDiagnostics.record(
-                "play \(shortVideo.rawValue) id=\(item.itemID) host=\(resolved.url.host ?? "-") "
+                "play \(shortVideo.rawValue) id=\(item.itemID) host=\(resolvedURL.host ?? "-") "
                 + "uaKind=\(shortVideo == .tiktok ? "app" : "web") ua=\(resolved.headers["User-Agent"]?.prefix(6) ?? "-") "
                 + "keyCount=\(resolved.headers.count) hdrs=[\(Self.pluginHeaderKeys(resolved.headers))] "
                 + "cookieLen=\(Self.pluginCookieLength(resolved.headers)) "
@@ -350,13 +356,13 @@ final class PluginManager: ObservableObject {
             ShortVideoStore.updateResolvedURL(
                 platform: shortVideo,
                 id: item.itemID,
-                url: resolved.url.absoluteString,
+                url: resolvedURL.absoluteString,
                 videoID: itemObject["vid"] as? String
             )
             // 明确报：TikTok 长期地址没探通、只剩那条已过期的签名直链时，别把它
             // 交给播放器造成「零字节无声失败」，直接给可读原因。
             if shortVideo == .tiktok,
-               let expire = ShortVideoResolver.expiresAt(of: resolved.url.absoluteString),
+               let expire = ShortVideoResolver.expiresAt(of: resolvedURL.absoluteString),
                expire < Date().timeIntervalSince1970 {
                 return PluginMediaSource(
                     url: nil,
@@ -364,7 +370,7 @@ final class PluginManager: ObservableObject {
                     failureReason: String(localized: "TikTok 直链已过期，需重新同步或打开一次 TikTok")
                 )
             }
-            return PluginMediaSource(url: resolved.url, headers: resolved.headers)
+            return PluginMediaSource(url: resolvedURL, headers: resolved.headers)
         }
         // Bilibili: resolve natively FIRST. The native path (view -> cid ->
         // playurl -> audio) is proven on-device independent of the JS engine;
@@ -462,7 +468,11 @@ final class PluginManager: ObservableObject {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.90 Safari/537.36",
             "Referer": "https://www.bilibili.com/",
         ]
-        var viewRequest = URLRequest(url: URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")!)
+        let safeBVID = bvid.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? bvid
+        guard let viewURL = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(safeBVID)") else {
+            return (nil, nil, String(localized: "B站地址无效已跳过"))
+        }
+        var viewRequest = URLRequest(url: viewURL)
         viewRequest.timeoutInterval = 10
         browserHeaders.forEach { viewRequest.setValue($0.value, forHTTPHeaderField: $0.key) }
         let viewResult = try? await URLSession.shared.data(for: viewRequest)
@@ -479,7 +489,10 @@ final class PluginManager: ObservableObject {
                 ? String(localized: "B站视频已失效")
                 : String(localized: "B站取播放地址失败"))
         }
-        var playRequest = URLRequest(url: URL(string: "https://api.bilibili.com/x/player/playurl?bvid=\(bvid)&cid=\(cid)&fnval=16&platform=html5")!)
+        guard let playURL = URL(string: "https://api.bilibili.com/x/player/playurl?bvid=\(safeBVID)&cid=\(cid)&fnval=16&platform=html5") else {
+            return (nil, nil, String(localized: "B站地址无效已跳过"))
+        }
+        var playRequest = URLRequest(url: playURL)
         playRequest.timeoutInterval = 10
         browserHeaders.forEach { playRequest.setValue($0.value, forHTTPHeaderField: $0.key) }
         guard let (playData, _) = try? await URLSession.shared.data(for: playRequest),

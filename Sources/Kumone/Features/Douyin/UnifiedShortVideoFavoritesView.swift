@@ -382,6 +382,11 @@ struct UnifiedShortVideoFavoritesView: View {
 
     /// 点单条：整份筛选后的队列入队，从这条起播，后面自动连播。
     private func play(_ video: ShortVideo) {
+        // 0.4.2 UIKit 外壳承载 SwiftUI：按钮回调不保证在主线程，PlayerService 是 @MainActor
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.play(video) }
+            return
+        }
         let tracks = filteredTracks
         guard !tracks.isEmpty, let start = track(for: video) else { return }
         PlayerService.shared.repeatMode = .all

@@ -62,7 +62,7 @@ enum ShortVideoResolver {
     static func resolvedSource(platform: ShortVideoPlatform,
                                videoID: String?,
                                fallback: String,
-                               capturedAt: Double) async -> (url: URL, headers: [String: String]) {
+                               capturedAt: Double) async -> (url: URL?, headers: [String: String], failureReason: String?) {
         // #388b: TikTok 网页抓下来的 playAddr 有两种形态——`tiktokv.com/aweme/v1/play/`
         // （只认 App UA，桌面 UA 直接 403）与 CDN 签名直链（`*-webapp*.tiktok.com`，
         // 本质不看 UA）。真机上 probe 未必都成功，一旦回退直链，桌面 UA 那条路
@@ -83,7 +83,7 @@ enum ShortVideoResolver {
             if expires - Date().timeIntervalSince1970 > 5 * 60 {
                 ShortVideoPlaybackDiagnostics.record(
                     "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:live ua=\(uaKind(platform))")
-                return (URL(string: fallback)!, webHeaders)
+                return Self.safeResult(fallback, headers: webHeaders)
             }
             ShortVideoPlaybackDiagnostics.record(
                 "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:expired ua=\(uaKind(platform))")
@@ -93,7 +93,7 @@ enum ShortVideoResolver {
             if age >= 0, age < freshWindow {
                 ShortVideoPlaybackDiagnostics.record(
                     "resolve \(platform.rawValue) id=\(videoID ?? "-") src=signed:fresh ua=\(uaKind(platform))")
-                return (URL(string: fallback)!, webHeaders)
+                return Self.safeResult(fallback, headers: webHeaders)
             }
         }
         let trimmed = (videoID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,8 +104,8 @@ enum ShortVideoResolver {
                 ShortVideoPlaybackDiagnostics.record(
                     "resolve \(platform.rawValue) id=\(trimmed) src=\(cached.isEmpty ? "signed:probeFailCached" : "stable:cached") ua=\(uaKind(platform))")
                 return cached.isEmpty
-                    ? (URL(string: fallback)!, webHeaders)
-                    : (URL(string: cached)!, stableHeaders(platform: platform, cookie: stableCookie))
+                    ? Self.safeResult(fallback, headers: webHeaders)
+                    : Self.safeResult(cached, headers: stableHeaders(platform: platform, cookie: stableCookie))
             }
             var probed = 0
             for candidate in stableURLs(platform: platform, videoID: trimmed) {
@@ -122,14 +122,19 @@ enum ShortVideoResolver {
                 if playable(status) {
                     cache.set(key, candidate.absoluteString)
                     ShortVideoPlaybackDiagnostics.record(
-                        "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status!) ua=\(uaKind(platform))")
-                    return (candidate, stableHeaders(platform: platform, cookie: stableCookie))
+                        "resolve \(platform.rawValue) id=\(trimmed) src=stable host=\(candidate.host ?? "-") probe=\(status.map(String.init) ?? "-") ua=\(uaKind(platform))")
+                    return (candidate, stableHeaders(platform: platform, cookie: stableCookie), nil)
                 }
             }
             cache.set(key, "")
             // 全部探测失败：把「最终地址 + 最终请求头」真实探测一次，把状态码
             // 记下来——下次真机反馈就能分清是「没找到长期地址」还是「直链本身也 403」。
-            let finalStatus = await probe(URL(string: fallback)!, platform: platform,
+            guard let fallbackURL = Self.safeURL(fallback) else {
+                ShortVideoPlaybackDiagnostics.record(
+                    "resolve \(platform.rawValue) id=\(trimmed) src=invalidFallback")
+                return Self.safeResult(fallback, headers: webHeaders)
+            }
+            let finalStatus = await probe(fallbackURL, platform: platform,
                                           headers: webHeaders)
             // 391 补强：失败行带 uaKind + headers 键名清单 + Cookie 长度
             // （只记键名与长度，不记值）——区分「UA 问题」和「头不全问题」。
@@ -137,11 +142,11 @@ enum ShortVideoResolver {
                 "resolve \(platform.rawValue) id=\(trimmed) src=signed:fallback probed=\(probed) "
                 + "final=\(finalStatus.map(String.init) ?? "neterr") ua=\(uaKind(platform)) "
                 + "hdrs=[\(Self.headerKeys(webHeaders))] cookieLen=\(Self.cookieLength(webHeaders))")
-            return (URL(string: fallback)!, webHeaders)
+            return Self.safeResult(fallback, headers: webHeaders)
         }
         ShortVideoPlaybackDiagnostics.record(
             "resolve \(platform.rawValue) id=- src=signed:noVideoID ua=\(uaKind(platform))")
-        return (URL(string: fallback)!, webHeaders)
+        return Self.safeResult(fallback, headers: webHeaders)
     }
 
     /// `app` / `web`，写进诊断行一眼可核 UA 是否对着发。
@@ -325,6 +330,25 @@ enum ShortVideoResolver {
         } catch {
             return nil
         }
+    }
+
+    /// 同步/导入过来的条目可能带空串或带空格的 playURL；URL(string:) 会返回 nil，
+    /// 旧代码 6 处强制解包会直接闪退。这里统一安全构造，失败给可读原因让上层跳过该条。
+    private static func safeURL(_ string: String) -> URL? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(string: trimmed)
+    }
+
+    private static func safeResult(
+        _ string: String,
+        headers: [String: String]
+    ) -> (url: URL?, headers: [String: String], failureReason: String?) {
+        guard let url = safeURL(string) else {
+            ShortVideoPlaybackDiagnostics.record("resolve invalidFallback urlLen=\(string.count)")
+            return (nil, headers, "直链无效已跳过")
+        }
+        return (url, headers, nil)
     }
 
     /// 探测结果是否代表「这条地址现在能播」：2xx 且内容像视频。

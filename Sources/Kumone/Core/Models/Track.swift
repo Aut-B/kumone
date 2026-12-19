@@ -156,9 +156,14 @@ struct Track: Codable, Hashable, Identifiable {
     /// Builds a Track wrapper around a plugin search result.
     init(pluginItem: PluginMusicItem) {
         let digest = SHA256.hash(data: Data(pluginItem.id.utf8))
-        let numeric = digest.withUnsafeBytes { raw in
-            raw.loadUnaligned(as: UInt64.self) & 0x7FFF_FFFF_FFFF_FFFF
+        // 不用 loadUnaligned：digest 缓冲区的对齐/长度在真机 Swift 6 下不容假设，
+        // 同步进来的 plugin id 又长短不一。逐字节组 UInt64，永远安全且确定。
+        let bytes = Array(digest.prefix(8))
+        var numeric: UInt64 = 0
+        for byte in bytes {
+            numeric = (numeric << 8) | UInt64(byte)
         }
+        numeric &= 0x7FFF_FFFF_FFFF_FFFF
         id = Int(truncatingIfNeeded: numeric)
         name = pluginItem.title
         artists = [ArtistRef(id: 0, name: pluginItem.artist)]
