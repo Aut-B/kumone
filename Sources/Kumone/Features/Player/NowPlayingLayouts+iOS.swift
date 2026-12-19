@@ -674,6 +674,11 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
     private var verticalPadding: [NSLayoutConstraint] = []
     private var image: UIImage?
     private var showsComments = false
+    private var threeColumnActive = false
+    private var lyricsTrailingToRight: NSLayoutConstraint!
+    private var lyricsTrailingToCenter: NSLayoutConstraint!
+    private var commentsFullLeading: NSLayoutConstraint?
+    private var commentsHalfLeading: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -738,9 +743,11 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         lyrics.translatesAutoresizingMaskIntoConstraints = false
         right.addSubview(lyrics)
         lyricsTopToColumn = lyrics.topAnchor.constraint(equalTo: right.topAnchor)
+        lyricsTrailingToRight = lyrics.trailingAnchor.constraint(equalTo: right.trailingAnchor)
+        lyricsTrailingToCenter = lyrics.trailingAnchor.constraint(equalTo: right.centerXAnchor, constant: -10)
         NSLayoutConstraint.activate([
             lyrics.leadingAnchor.constraint(equalTo: right.leadingAnchor),
-            lyrics.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+            lyricsTrailingToRight,
             lyrics.bottomAnchor.constraint(equalTo: right.bottomAnchor),
         ])
         noLyrics.text = String(localized: "暂无歌词")
@@ -818,27 +825,76 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         lyricsTopToColumn.isActive = columnSwitch.isHidden
         if commentsTrack == nil, showsComments { setShowsComments(false, animated: false) }
         applyRightColumn(animated: false)
+        updateThreeColumn()
         setNeedsLayout()
+    }
+
+    /// 12" iPad: cover | lyrics | comments side by side instead of the
+    /// 歌词/评论 switch. Narrower widths keep the two-column switch.
+    private var wantsThreeColumn: Bool {
+        bounds.width >= 1000 && commentsTrack != nil && hasLyricsColumn
+    }
+
+    private func updateThreeColumn() {
+        let want = wantsThreeColumn
+        let changed = want != threeColumnActive
+        threeColumnActive = want
+        if want {
+            if comments == nil, let track = commentsTrack { installCommentsHost(track) }
+            lyricsTrailingToRight.isActive = false
+            lyricsTrailingToCenter.isActive = true
+            commentsFullLeading?.isActive = false
+            commentsHalfLeading?.isActive = true
+            columnSwitch.isHidden = true
+            lyricsTopToSwitch.isActive = false
+            lyricsTopToColumn.isActive = true
+            comments?.isActive = true
+            comments?.alpha = 1
+            lyrics.alpha = 1
+            noLyrics.alpha = 0
+            lyrics.isUserInteractionEnabled = true
+            comments?.isUserInteractionEnabled = true
+            bandWidth.constant = 1280
+        } else {
+            lyricsTrailingToCenter.isActive = false
+            lyricsTrailingToRight.isActive = true
+            commentsHalfLeading?.isActive = false
+            commentsFullLeading?.isActive = true
+            columnSwitch.isHidden = commentsTrack == nil
+            lyricsTopToSwitch.isActive = !columnSwitch.isHidden
+            lyricsTopToColumn.isActive = columnSwitch.isHidden
+            bandWidth.constant = hasRightColumn ? 1040 : 560
+            applyRightColumn(animated: false)
+        }
+        if changed { setNeedsLayout() }
     }
 
     private func setShowsComments(_ show: Bool, animated: Bool) {
         showsComments = show
         columnSwitch.selection = show ? .comments : .lyrics
         if show, comments == nil, let track = commentsTrack {
-            let host = NowPlayingCommentsHost(track: track)
-            host.accessibilityIdentifier = "regularNowPlayingComments"
-            host.translatesAutoresizingMaskIntoConstraints = false
-            right.insertSubview(host, belowSubview: columnSwitch)
-            NSLayoutConstraint.activate([
-                host.topAnchor.constraint(equalTo: right.topAnchor, constant: 52),
-                host.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 8),
-                host.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -8),
-                host.bottomAnchor.constraint(equalTo: right.bottomAnchor),
-            ])
-            comments = host
+            installCommentsHost(track)
         }
         comments?.isActive = show
         applyRightColumn(animated: animated)
+    }
+
+    private func installCommentsHost(_ track: Track) {
+        let host = NowPlayingCommentsHost(track: track)
+        host.accessibilityIdentifier = "regularNowPlayingComments"
+        host.translatesAutoresizingMaskIntoConstraints = false
+        right.insertSubview(host, belowSubview: columnSwitch)
+        let fullLeading = host.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 8)
+        let halfLeading = host.leadingAnchor.constraint(equalTo: right.centerXAnchor, constant: 10)
+        commentsFullLeading = fullLeading
+        commentsHalfLeading = halfLeading
+        NSLayoutConstraint.activate([
+            host.topAnchor.constraint(equalTo: right.topAnchor, constant: 52),
+            fullLeading,
+            host.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -8),
+            host.bottomAnchor.constraint(equalTo: right.bottomAnchor),
+        ])
+        comments = host
     }
 
     private func applyRightColumn(animated: Bool) {
@@ -864,6 +920,7 @@ final class NowPlayingRegularLayout: NowPlayingLayoutView {
         let size = settings.nowPlayingMode == .vinyl ? dimension + 48 : dimension
         if artworkSize.constant != size { artworkSize.constant = size }
         turntable?.discSize = max(size - 48, 80)
+        updateThreeColumn()
         super.layoutSubviews()
     }
 
