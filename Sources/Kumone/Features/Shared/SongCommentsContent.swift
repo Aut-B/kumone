@@ -51,6 +51,16 @@ final class SongCommentsContent: ObservableObject {
     @Published private(set) var pendingLikes: Set<Int> = []
 
     private let client: MusicClient
+    /// 0.3.38 的评论后端：B站视频走 BilibiliComments，普通歌曲走网易云。
+    /// 0.4.2 upstream 重写时把 B站 分支整段丢了，这里补回。
+    private enum Backend {
+        case netease
+        case bilibili(Track)
+        case unavailable
+    }
+    private let backend: Backend
+    private let session: URLSession = .shared
+    private var bilibiliAID: Int?
     private var nextOffset = 0
     private var nextPage = 1
     private var nextCursor: String?
@@ -65,15 +75,28 @@ final class SongCommentsContent: ObservableObject {
         self.threadID = MusicAPI.songCommentThread(songID: songID)
         self.pageSize = max(1, pageSize)
         self.client = client
+        self.backend = .netease
     }
 
-    /// A track's comments: a podcast episode's own thread (#133), else its song's.
+    /// A track's comments: a podcast episode's own thread (#133), a Bilibili
+    /// video's comment thread, else its song's.
     init(track: Track, sort: Sort = .hot, pageSize: Int = 20, client: MusicClient = .shared) {
         self.sort = sort
         self.songID = track.id
-        self.threadID = MusicAPI.commentThread(for: track)
+        let source = SongCommentAvailability.source(for: track)
+        self.threadID = source == .netease ? MusicAPI.commentThread(for: track) : ""
         self.pageSize = max(1, pageSize)
         self.client = client
+        self.backend = Self.makeBackend(for: track, source: source)
+        if source == .unavailable { phase = .loaded }
+    }
+
+    private static func makeBackend(for track: Track, source: SongCommentSource) -> Backend {
+        switch source {
+        case .netease: return .netease
+        case .bilibili: return .bilibili(track)
+        case .unavailable: return .unavailable
+        }
     }
 
     var isEmpty: Bool { hot.isEmpty && latest.isEmpty }
@@ -99,6 +122,10 @@ final class SongCommentsContent: ObservableObject {
         phase = .loading
         loadMoreError = nil
         do {
+            if case .bilibili(let track) = backend {
+                try await loadBilibiliFirstPage(track: track, generation: requestGeneration)
+                return
+            }
             switch sort {
             case .recommended, .latest:
                 let page = try await MusicAPI.comments(threadID: threadID, limit: pageSize, offset: 0, using: client)
@@ -140,6 +167,10 @@ final class SongCommentsContent: ObservableObject {
         loadMoreError = nil
         defer { if requestGeneration == generation { isLoadingMore = false } }
         do {
+            if case .bilibili(let track) = backend {
+                try await loadBilibiliMore(track: track, generation: requestGeneration)
+                return
+            }
             switch sort {
             case .recommended, .latest:
                 let page = try await MusicAPI.comments(threadID: threadID, limit: pageSize, offset: nextOffset,
@@ -319,5 +350,59 @@ final class CommentFloorContent: ObservableObject {
         if let index = replies.firstIndex(where: { $0.id == commentID }) {
             replies[index] = adjusted(replies[index])
         }
+    }
+
+    // MARK: - Bilibili backend (0.3.38 graft)
+
+    private func bilibiliAID(for track: Track) async throws -> Int {
+        if let bilibiliAID { return bilibiliAID }
+        if let aid = BilibiliComments.aid(for: track) {
+            bilibiliAID = aid
+            return aid
+        }
+        guard let bvid = BilibiliComments.bvid(for: track) else {
+            throw NSError(domain: "BilibiliComments", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "B站视频缺少 BV 号"])
+        }
+        let aid = try await BilibiliComments.resolveAID(bvid: bvid, using: session)
+        bilibiliAID = aid
+        return aid
+    }
+
+    private func loadBilibiliFirstPage(track: Track, generation: Int) async throws {
+        let aid = try await bilibiliAID(for: track)
+        try Task.checkCancellation()
+        // 6S 上串行的两趟请求翻倍首评等待；并发拿热门 + 最新。
+        async let hotTask = BilibiliComments.fetchPage(
+            oid: aid, page: 1, pageSize: pageSize, sort: .hot, using: session)
+        async let latestTask = BilibiliComments.fetchPage(
+            oid: aid, page: 1, pageSize: pageSize, sort: .time, using: session)
+        let hotPage = try? await hotTask
+        let latestPage = try await latestTask
+        guard generation == self.generation else { return }
+        var hotIDs: Set<Int> = []
+        var latestIDs: Set<Int> = []
+        let hotComments = (hotPage?.hot ?? []).filter { hotIDs.insert($0.id).inserted }
+        let latestComments = latestPage.latest.filter { latestIDs.insert($0.id).inserted }
+        self.hotIDs = hotIDs
+        self.latestIDs = latestIDs
+        hot = hotComments
+        latest = latestComments
+        total = latestPage.total > 0 ? latestPage.total : (hotPage?.total ?? 0)
+        nextPage = 2
+        hasMore = latestPage.more && !latestComments.isEmpty
+        phase = .loaded
+    }
+
+    private func loadBilibiliMore(track: Track, generation: Int) async throws {
+        let aid = try await bilibiliAID(for: track)
+        let page = try await BilibiliComments.fetchPage(
+            oid: aid, page: nextPage, pageSize: pageSize, sort: .time, using: session)
+        guard generation == self.generation else { return }
+        let fresh = page.latest.filter { latestIDs.insert($0.id).inserted }
+        latest.append(contentsOf: fresh)
+        if page.total > 0 { total = page.total }
+        nextPage += 1
+        hasMore = page.more && !fresh.isEmpty
     }
 }

@@ -6,7 +6,8 @@ import UIKit
 
 /// iPhone tabs.
 enum IOSTab: String, Hashable, CaseIterable {
-    case home, explore, fm, search, library, plugins
+    // 0.3.38 的顺序：插件在「我的」左边，搜索是独立的 role tab（不占普通槽位）
+    case home, explore, fm, plugins, library, search
 
     var title: String {
         switch self {
@@ -210,7 +211,10 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             switch tab {
             case .explore: return explore
             case .fm: return fm
-            case .search: return search
+            // iOS 26+ 的 UITabBar 只给 5 个普通槽位；插件必须占一个，
+            // 搜索从首页的搜索按钮进（searchBarButton），不再占底栏槽位，
+            // 否则插件会被系统塞进「更多」里要点两次。
+            case .search: return false
             case .home, .library, .plugins: return true
             }
         }

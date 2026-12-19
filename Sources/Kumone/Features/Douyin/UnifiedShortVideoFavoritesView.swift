@@ -47,7 +47,7 @@ struct UnifiedShortVideoFavoritesView: View {
     }
 
     private enum UnifiedSheet: String, Identifiable {
-        case syncSettings, diagnostics
+        case syncSettings, diagnostics, newFolder, addToFolder
         var id: String { rawValue }
     }
 
@@ -157,6 +157,14 @@ struct UnifiedShortVideoFavoritesView: View {
                     Image(systemName: "doc.text.magnifyingglass")
                 }
                 .accessibilityLabel("诊断日志")
+
+                // 自建分收藏夹：可混放 B站/抖音/TikTok 任意视频
+                Button {
+                    activeSheet = .newFolder
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                }
+                .accessibilityLabel("新建分收藏夹")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -172,7 +180,7 @@ struct UnifiedShortVideoFavoritesView: View {
                         onPlayNext: playSelectedNext,
                         onQueueEnd: queueSelectedAtEnd,
                         onCache: cacheSelected,
-                        onCollect: {},
+                        onCollect: { activeSheet = .addToFolder },
                         onDelete: { showDeleteConfirm = true }
                     )
                 } else {
@@ -207,6 +215,41 @@ struct UnifiedShortVideoFavoritesView: View {
                 ShortVideoSyncSettingsView()
             case .diagnostics:
                 ShortVideoDiagnosticsExportView()
+            case .newFolder:
+                NamePromptSheet(
+                    title: "新建分收藏夹",
+                    placeholder: "如：伤感版（可混放 B站/抖音/TikTok）",
+                    submitLabel: "创建"
+                ) { name in
+                    do {
+                        _ = try ImportedPlaylistStore.shared.createPlaylist(name: name)
+                        ToastCenter.shared.show("分收藏夹「\(name)」已创建")
+                    } catch {
+                        ToastCenter.shared.show(error.localizedDescription)
+                    }
+                }
+            case .addToFolder:
+                let items = videos.filter { selectedKeys.contains($0.key) }.compactMap { $0.pluginItem }
+                List {
+                    if ImportedPlaylistStore.shared.playlists.isEmpty {
+                        Text("还没有分收藏夹，请先点右上角「新建分收藏夹」")
+                    }
+                    ForEach(ImportedPlaylistStore.shared.playlists) { playlist in
+                        Button {
+                            let added = ImportedPlaylistStore.shared.addEntries(
+                                items.map { .plugin($0) }, to: playlist)
+                            ToastCenter.shared.show("已加入「\(playlist.name)」\(added) 首")
+                            activeSheet = nil
+                        } label: {
+                            HStack {
+                                Text(playlist.name)
+                                Spacer()
+                                Text("\(playlist.itemCount) 首")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
         }
         .confirmationDialog(
