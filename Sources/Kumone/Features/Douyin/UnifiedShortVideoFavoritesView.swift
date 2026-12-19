@@ -104,7 +104,7 @@ struct UnifiedShortVideoFavoritesView: View {
         List {
             Section {
                 filterBar
-                if folderNames.count > 1 {
+                if !folderNames.isEmpty {
                     folderBar
                 }
                 ForEach(filteredVideos, id: \.key) { video in
@@ -265,6 +265,19 @@ struct UnifiedShortVideoFavoritesView: View {
     private var folderBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Button {
+                    folderFilter = nil
+                } label: {
+                    Text(folderFilter == nil ? "全部" : "全部 \(videos.filter { filter.matches($0) }.count)")
+                        .font(.subheadline.weight(folderFilter == nil ? .semibold : .regular))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(folderFilter == nil
+                                                   ? Color.accentColor.opacity(0.16)
+                                                   : Color.secondary.opacity(0.08)))
+                        .foregroundStyle(folderFilter == nil ? Color.accentColor : Color.primary)
+                }
+                .buttonStyle(.plain)
                 ForEach(folderNames, id: \.self) { name in
                     let isSelected = folderFilter == name
                     Button {

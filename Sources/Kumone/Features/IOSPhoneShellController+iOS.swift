@@ -5,7 +5,7 @@ import UIKit
 
 /// iPhone tabs.
 enum IOSTab: String, Hashable, CaseIterable {
-    case home, explore, fm, search, library
+    case home, explore, fm, search, library, plugins
 
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum IOSTab: String, Hashable, CaseIterable {
         case .fm: return String(localized: "漫游")
         case .search: return String(localized: "搜索")
         case .library: return String(localized: "我的")
+        case .plugins: return String(localized: "插件")
         }
     }
 
@@ -25,6 +26,7 @@ enum IOSTab: String, Hashable, CaseIterable {
         case .fm: return "wave.3.right.circle"
         case .search: return "magnifyingglass"
         case .library: return "person.crop.circle"
+        case .plugins: return "puzzlepiece.extension"
         }
     }
 
@@ -188,6 +190,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         case .fm: return FMViewController()
         case .search: return SearchViewController(query: "")
         case .library: return IOSLibraryViewController()
+        case .plugins: return UIHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
         }
     }
 
@@ -207,7 +210,7 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
             case .explore: return explore
             case .fm: return fm
             case .search: return search
-            case .home, .library: return true
+            case .home, .library, .plugins: return true
             }
         }
     }

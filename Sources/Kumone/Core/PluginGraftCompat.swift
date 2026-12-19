@@ -69,7 +69,12 @@ struct DestinationLink<Label: View>: View {
 
     @ViewBuilder private var destinationView: some View {
         if case .localPlaylist(let playlist) = value {
+            // 崩溃栈定案：EnvironmentObject.error() → assertionFailure，正是这个
+            // SwiftUI NavigationLink 目标缺 PlayerService 环境对象；UIKit 宿主
+            // 的 DestinationControllers 里有注入，这条 graft 路径漏了，一进
+            // 带 toolbar Menu 的详情页就闪退。
             ImportedPlaylistDetailView(playlist: playlist)
+                .environmentObject(PlayerService.shared)
         } else {
             EmptyView()
         }

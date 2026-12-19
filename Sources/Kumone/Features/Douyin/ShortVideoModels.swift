@@ -259,6 +259,11 @@ enum ShortVideoMerge {
                 }
                 if (merged.videoID ?? "").isEmpty { merged.videoID = existing.videoID }
                 if (merged.videoID ?? "").isEmpty { merged.videoID = video.videoID }
+                // 分组名（「伤感版」这类自建收藏夹）胜出条常常没带，
+                // 不补齐就全归到「默认」，统一收藏页的分组条会消失。
+                if (merged.folder ?? "").isEmpty {
+                    merged.folder = existing.folder ?? video.folder
+                }
                 byKey[key] = merged
             } else {
                 byKey[key] = video
