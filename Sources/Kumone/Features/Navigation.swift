@@ -38,6 +38,8 @@ enum Destination: Hashable {
     case podcasts
     /// A podcast (电台) and its episodes (#133).
     case radio(Int)
+    /// A local (imported plugin) playlist.
+    case localPlaylist(ImportedPlaylist)
 }
 
 extension Array where Element == Destination {

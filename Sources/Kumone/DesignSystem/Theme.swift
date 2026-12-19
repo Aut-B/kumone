@@ -3,6 +3,9 @@ import CoreGraphics
 /// Design tokens: radius, spacing, layout metrics. Colors and fonts for the
 /// native views are `NativeTheme`; motion timings are `AppAnimation`.
 enum Theme {
+    /// Legacy accent colour used by the grafted plugin/favorites SwiftUI views.
+    static let accent = Color(red: 0.925, green: 0.286, blue: 0.286)
+
     enum Radius {
         static let badge: CGFloat = 4
         static let small: CGFloat = 6

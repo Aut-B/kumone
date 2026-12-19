@@ -457,6 +457,30 @@ final class PlayerService: ObservableObject {
         persistState()
     }
 
+    /// Insert a batch of tracks right after the current one (keeps list order).
+    func addToPlayNext(_ tracks: [Track], playNow: Bool = false) {
+        guard !tracks.isEmpty else { return }
+        playNextList.append(contentsOf: tracks)
+        if playNow || currentTrack == nil {
+            advanceToNext(userInitiated: true)
+        } else {
+            ToastCenter.shared.show(String(localized: "已添加 \(tracks.count) 首到下一首播放"))
+        }
+    }
+
+    /// Appends a batch of tracks to the end of the queue.
+    func addToQueueEnd(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        if currentTrack == nil || isFMMode || activeQueue.isEmpty {
+            addToPlayNext(tracks)
+            return
+        }
+        queue.append(contentsOf: tracks)
+        if shuffleEnabled { shuffledQueue.append(contentsOf: tracks) }
+        ToastCenter.shared.show(String(localized: "已添加 \(tracks.count) 首到播放队列"))
+        persistState()
+    }
+
     func togglePlayPause() {
         guard let track = currentTrack else { return }
         if isPlaying {
@@ -1749,6 +1773,8 @@ final class PlayerService: ObservableObject {
 
     private func resolveOnline(_ context: PlayContext) async throws -> (tracks: [Track], source: PlaySource)? {
         switch context.kind {
+        case .plugins:
+            return nil
         case .fm:
             return nil
         case .album:

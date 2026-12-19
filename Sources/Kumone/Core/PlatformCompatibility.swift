@@ -144,3 +144,35 @@ struct CompatViewThatFits<Wide: View, Narrow: View>: View {
         }
     }
 }
+
+/// mm:ss for a millisecond value.
+enum CompatDuration {
+    static func mmss(_ milliseconds: Int) -> String {
+        guard milliseconds > 0 else { return "--:--" }
+        let total = milliseconds / 1000
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+extension View {
+    /// `autocorrectionDisabled` is iOS 16+; older systems keep the default.
+    func compatAutocorrectionDisabled() -> AnyView {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            return AnyView(self.autocorrectionDisabled())
+        }
+        return AnyView(self)
+    }
+}
+
+/// iOS 15 SwiftUI navigation fallback for the grafted plugin/favorites pages.
+struct AppNavStack<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            NavigationStack { content() }
+        } else {
+            NavigationView { content() }
+                .navigationViewStyle(.stack)
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Maps a navigation destination to the page controller that shows it
 /// (AppKit on macOS, UIKit on iOS).
@@ -36,6 +37,12 @@ enum DestinationControllers {
             return PodcastsViewController()
         case .radio(let id):
             return PodcastRadioViewController(radioID: id)
+        case .localPlaylist(let playlist):
+            #if os(iOS)
+            return UIHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist))
+            #else
+            return NSHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist))
+            #endif
         }
     }
 }
