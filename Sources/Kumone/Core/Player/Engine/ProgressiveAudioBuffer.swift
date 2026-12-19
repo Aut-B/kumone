@@ -16,7 +16,10 @@ final class ProgressiveAudioBuffer {
         let url = mirrorURL ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("kumone-stream-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown)
+            // iOS 15 compatibility: avoid Swift 6.2 Foundation's CocoaError
+            // (its _nsCocoaError getter is absent from iOS 15 Foundation and
+            // makes dyld abort at launch). Use the plain NSError bridge.
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)
         }
         let writer = try FileHandle(forWritingTo: url)
         do {
@@ -40,7 +43,9 @@ final class ProgressiveAudioBuffer {
 
     /// Bytes parsed directly from the network callback need no disk read.
     func append(_ data: Data, consuming: Bool = false) throws {
-        guard let writer else { throw CocoaError(.fileWriteUnknown) }
+        guard let writer else {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)
+        }
         try writer.write(contentsOf: data)
         byteCount += UInt64(data.count)
         if consuming { readOffset = byteCount }
@@ -51,7 +56,7 @@ final class ProgressiveAudioBuffer {
         let count = min(count, Int(byteCount - readOffset))
         try reader.seek(toOffset: readOffset)
         guard let data = try reader.read(upToCount: count), data.count == count else {
-            throw CocoaError(.fileReadCorruptFile)
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadCorruptFileError)
         }
         readOffset += UInt64(data.count)
         return data

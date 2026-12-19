@@ -17,8 +17,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     env:
-      DEPLOY_TARGET: ${{ (contains(github.ref_name, 'ios15') || contains(github.ref_name, 'douyin')) && '15.0' || '16.0' }}
-      BUILD_NUM: ${{ contains(github.ref_name, '0.4.2') && '403' || (contains(github.ref_name, '0.3.38') && '396' || (contains(github.ref_name, '0.3.37') && '370' || (contains(github.ref_name, 'douyin') && '194' || (endsWith(github.ref_name, '-ios15') && (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '174' || '164') || (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '173' || '163'))))) }}
+      DEPLOY_TARGET: ${{ (contains(github.ref_name, 'ios15') || contains(github.ref_name, 'douyin') || contains(github.ref_name, '0.4.2')) && '15.0' || '16.0' }}
+      BUILD_NUM: ${{ contains(github.ref_name, '0.4.2') && '404' || (contains(github.ref_name, '0.3.38') && '396' || (contains(github.ref_name, '0.3.37') && '370' || (contains(github.ref_name, 'douyin') && '194' || (endsWith(github.ref_name, '-ios15') && (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '174' || '164') || (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '173' || '163'))))) }}
       MARKETING: ${{ contains(github.ref_name, '0.4.2') && '0.4.2' || (contains(github.ref_name, '0.3.38') && '0.3.38' || (contains(github.ref_name, '0.3.37') && '0.3.37' || (contains(github.ref_name, 'douyin') && '0.3.24' || (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '0.3.24' || (startsWith(github.ref_name, 'dev-musicfree-0.3.21') && '0.3.21' || '0.3.20'))))) }}
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +40,30 @@ jobs:
           grep -E "(error|fatal error):" "$RUNNER_TEMP/build.log" | head -60 | while IFS= read -r line; do
             echo "::error::$line"
           done
+
+      - name: iOS15 undefined-symbol self-check
+        # Only meaningful for iOS15 builds: a binary compiled with a new SDK
+        # can reference Swift/Foundation symbols that do not exist in iOS 15's
+        # Foundation.framework, which makes dyld abort at launch (SIGABRT,
+        # "Symbol not found", "terminated at launch"). Catch it at CI time.
+        if: env.DEPLOY_TARGET == '15.0'
+        run: |
+          set -o pipefail
+          BIN="$RUNNER_TEMP/ios-dd/Build/Products/Release-iphoneos/KumoneIOS.app/KumoneIOS"
+          command -v nm >/dev/null || { echo "::error::nm not found"; exit 1; }
+          command -v dyld_info >/dev/null || { echo "::error::dyld_info not found; cannot run iOS15 symbol self-check"; exit 1; }
+          # Known Swift 6.2 Foundation symbols absent from iOS 15 Foundation.
+          # Extend this list whenever a new dyld "Symbol not found" appears.
+          MISSING='$s10Foundation10CocoaErrorV03_nsC0So7NSErrorCvg'
+          # Chained-fixups binaries keep imported symbols in DYLD_CHAINED_FIXUPS,
+          # which nm -u may not list. dyld_info -fixups prints every imported
+          # symbol name; that is the authoritative place to look.
+          if nm -m -u "$BIN" 2>/dev/null | grep -F "$MISSING" \
+             || dyld_info -fixups "$BIN" 2>/dev/null | grep -F "$MISSING"; then
+            echo "::error::iOS15 symbol self-check FAILED: binary imports a Foundation symbol absent on iOS 15 (CocoaError._nsCocoaError getter)"
+            exit 1
+          fi
+          echo "iOS15 undefined-symbol self-check passed"
 
       - name: Package IPA
         run: |
