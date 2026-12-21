@@ -98,12 +98,12 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
         if account.hasAuthCookie {
             snapshot.appendItems([.entry(.likedSongs), .entry(.downloaded), .entry(.daily), .entry(.recents),
                                   .entry(.collections), .entry(.podcasts), .entry(.cloud)], toSection: .mine)
-            let created = account.createdPlaylists
+            let created = PlaylistLayoutStore.shared.orderedCloud(account.createdPlaylists)
             if !created.isEmpty {
                 snapshot.appendSections([.created])
                 snapshot.appendItems(created.map { .playlist(id: $0.id, section: .created) }, toSection: .created)
             }
-            let subscribed = account.subscribedPlaylists
+            let subscribed = PlaylistLayoutStore.shared.orderedCloud(account.subscribedPlaylists)
             if !subscribed.isEmpty {
                 snapshot.appendSections([.subscribed])
                 snapshot.appendItems(subscribed.map { .playlist(id: $0.id, section: .subscribed) }, toSection: .subscribed)
@@ -247,7 +247,16 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
                     }
                 }
             }
-            return UIMenu(children: [play, UIMenu(options: .displayInline, children: [manage])])
+            let layout = PlaylistLayoutStore.shared
+            let pinned = layout.isPinned(cloud: playlist.id)
+            let pin = UIAction(
+                title: pinned ? String(localized: "取消置顶") : String(localized: "置顶"),
+                image: UIImage(systemName: pinned ? "pin.slash" : "pin")
+            ) { [weak self] _ in
+                layout.togglePin(cloud: playlist.id)
+                self?.applySnapshot(animated: true)
+            }
+            return UIMenu(children: [play, pin, UIMenu(options: .displayInline, children: [manage])])
         }
     }
 

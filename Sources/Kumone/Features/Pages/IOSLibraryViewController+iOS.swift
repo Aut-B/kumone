@@ -106,12 +106,12 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             music += [.daily, .recents, .collections, .cloud]
             snapshot.appendItems(music, toSection: .music)
 
-            let created = account.createdPlaylists
+            let created = PlaylistLayoutStore.shared.orderedCloud(account.createdPlaylists)
             if !created.isEmpty {
                 snapshot.appendSections([.created])
                 snapshot.appendItems(created.map { .playlist(id: $0.id, section: .created) }, toSection: .created)
             }
-            let subscribed = account.subscribedPlaylists
+            let subscribed = PlaylistLayoutStore.shared.orderedCloud(account.subscribedPlaylists)
             if !subscribed.isEmpty {
                 snapshot.appendSections([.subscribed])
                 snapshot.appendItems(subscribed.map { .playlist(id: $0.id, section: .subscribed) }, toSection: .subscribed)
@@ -149,7 +149,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         }
         let playlistRow = UICollectionView.CellRegistration<PlaylistRowCell, Item> { [weak self] cell, _, item in
             guard case .playlist(let id, _) = item, let playlist = self?.playlists[id] else { return }
-            cell.show(playlist)
+            cell.show(playlist, pinned: PlaylistLayoutStore.shared.isPinned(cloud: playlist.id))
             cell.accessories = [.disclosureIndicator()]
         }
         let profileRow = UICollectionView.CellRegistration<ProfileRowCell, Item> { [weak self] cell, _, _ in
@@ -255,6 +255,29 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         }
     }
 
+    // MARK: - Context menu（歌单置顶；0.3.38 有，0.4.2 UIKit 外壳 graft 时漏了）
+
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first,
+              case .playlist(let id, _) = dataSource.itemIdentifier(for: indexPath),
+              let playlist = playlists[id] else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let layout = PlaylistLayoutStore.shared
+            let pinned = layout.isPinned(cloud: playlist.id)
+            let pin = UIAction(
+                title: pinned ? String(localized: "取消置顶") : String(localized: "置顶"),
+                image: UIImage(systemName: pinned ? "pin.slash" : "pin")
+            ) { _ in
+                layout.togglePin(cloud: playlist.id)
+                self.applySnapshot(animated: true)
+            }
+            return UIMenu(children: [pin])
+        }
+    }
+
     @objc private func openSettings() {
         AppRouter.shared.presentSettings()
     }
@@ -287,6 +310,7 @@ private final class PlaylistRowCell: UICollectionViewListCell {
     private let cover = ArtworkImageView()
     private let nameLabel = UILabel()
     private let countLabel = UILabel()
+    private let pinView = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -299,10 +323,16 @@ private final class PlaylistRowCell: UICollectionViewListCell {
         countLabel.font = .preferredFont(forTextStyle: .caption1)
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = .secondaryLabel
+        pinView.image = UIImage(systemName: "pin.fill",
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        pinView.tintColor = NativeTheme.accent
+        pinView.contentMode = .scaleAspectFit
+        pinView.setContentHuggingPriority(.required, for: .horizontal)
+        pinView.isHidden = true
         let labels = UIStackView(arrangedSubviews: [nameLabel, countLabel])
         labels.axis = .vertical
         labels.spacing = 1
-        let row = UIStackView(arrangedSubviews: [cover, labels])
+        let row = UIStackView(arrangedSubviews: [cover, labels, pinView])
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 10
@@ -322,10 +352,11 @@ private final class PlaylistRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ playlist: PlaylistSummary) {
+    func show(_ playlist: PlaylistSummary, pinned: Bool = false) {
         nameLabel.text = playlist.name
         countLabel.text = String(localized: "\(playlist.trackCount) 首")
         cover.setURL(playlist.coverURL?.resizedImageURL(80))
+        pinView.isHidden = !pinned
         accessibilityLabel = "\(playlist.name)，\(countLabel.text ?? "")"
     }
 }
