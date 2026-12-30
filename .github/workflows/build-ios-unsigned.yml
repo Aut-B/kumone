@@ -22,8 +22,14 @@ jobs:
       MARKETING: ${{ contains(github.ref_name, '0.4.2') && '0.4.2' || (contains(github.ref_name, '0.3.38') && '0.3.38' || (contains(github.ref_name, '0.3.37') && '0.3.37' || (contains(github.ref_name, 'douyin') && '0.3.24' || (startsWith(github.ref_name, 'dev-musicfree-0.3.24') && '0.3.24' || (startsWith(github.ref_name, 'dev-musicfree-0.3.21') && '0.3.21' || '0.3.20'))))) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # SwiftPM derives a path package's identity from its directory name:
+          # ios/KumoneIOSPackage/Package.swift refers to package "kumone", so
+          # keep the checkout directory named kumone even in mirror repos.
+          path: kumone
 
       - name: Build iOS app (unsigned)
+        working-directory: kumone
         run: |
           set -o pipefail
           xcodebuild -workspace ios/KumoneIOS.xcworkspace -scheme KumoneIOS \
