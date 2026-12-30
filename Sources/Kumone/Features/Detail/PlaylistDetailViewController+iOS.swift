@@ -5,6 +5,7 @@
 // pulling down at the top, and put away by 取消 or scrolling up; a search
 // plays the whole playlist from the chosen song. Share link in the bar (#160).
 import Combine
+import SwiftUI
 import UIKit
 
 final class PlaylistDetailViewController: UIViewController {
@@ -25,6 +26,15 @@ final class PlaylistDetailViewController: UIViewController {
     private var navSignature: AnyHashable?
     private var lastTracks: [Track]?
     private var lastDownloadIDs: [Int] = []
+    private var isSelecting = false
+    private var selectedIDs: Set<Int> = []
+    private lazy var selectButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: String(localized: "选择"), primaryAction: UIAction { [weak self] _ in
+            self?.toggleSelecting()
+        })
+        item.accessibilityIdentifier = "playlistSelectButton"
+        return item
+    }()
 
     init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil) {
         model = PlaylistPageModel(playlistID: playlistID, isLikedList: isLikedList,
@@ -60,6 +70,7 @@ final class PlaylistDetailViewController: UIViewController {
         }
         list.onPullDownAtTop = { [weak self] in self?.setSearch(true) }
         list.onScrollUpWhileSearching = { [weak self] in self?.setSearch(false, keepFilter: true) }
+        list.onSelectionChange = { [weak self] ids in self?.selectionChanged(ids) }
         embed(list)
         list.setHeader(headerStack)
         list.setFooter(footerStack)
@@ -127,6 +138,7 @@ final class PlaylistDetailViewController: UIViewController {
 
     private enum TopState: Hashable {
         case header(DetailHeaderContent, compact: Bool)
+        case selection(count: Int, allSelected: Bool)
         case search
         case loading(compact: Bool)
         case error(String)
@@ -137,7 +149,11 @@ final class PlaylistDetailViewController: UIViewController {
     private func renderTop(_ detail: PlaylistDetail?) -> Bool {
         let compact = isCompact
         let state: TopState
-        if let detail {
+        if isSelecting {
+            let visibleIDs = Set(content.filteredTracks.map(\.id))
+            state = .selection(count: selectedIDs.count,
+                               allSelected: !visibleIDs.isEmpty && selectedIDs == visibleIDs)
+        } else if let detail {
             state = showSearch ? .search : .header(headerContent(detail), compact: compact)
         } else if content.isLoading {
             state = .loading(compact: compact)
@@ -160,6 +176,9 @@ final class PlaylistDetailViewController: UIViewController {
                 if self.model.isLikedList { self.model.startHeartbeat() } else { self.model.toggleSubscribe() }
             }
             view = header.padded(UIEdgeInsets(top: compact ? 12 : 16, left: horizontal, bottom: spacing, right: horizontal))
+        case .selection(let count, let allSelected):
+            view = selectionHeader(count: count, allSelected: allSelected)
+                .padded(UIEdgeInsets(top: 12, left: horizontal, bottom: spacing, right: horizontal))
         case .search:
             view = searchRow.padded(UIEdgeInsets(top: 8, left: compact ? 8 : Theme.Layout.contentInset - 8,
                                                  bottom: spacing, right: compact ? 8 : Theme.Layout.contentInset - 8))
@@ -292,6 +311,8 @@ final class PlaylistDetailViewController: UIViewController {
         let more: Bool
         let sort: PlaylistTrackSort
         let searching: Bool
+        let selecting: Bool
+        let canSelect: Bool
     }
 
     private func renderNavigation(_ detail: PlaylistDetail?) {
@@ -300,10 +321,20 @@ final class PlaylistDetailViewController: UIViewController {
             share: detail != nil && model.shareURL != nil,
             search: detail != nil && !showSearch && !model.isOwnLikedSongs,
             more: detail != nil && !showSearch && model.isOwnLikedSongs,
-            sort: content.sortOrder, searching: showSearch)
+            sort: content.sortOrder, searching: showSearch,
+            selecting: isSelecting,
+            canSelect: detail != nil && !content.tracks.isEmpty)
         guard AnyHashable(state) != navSignature else { return }
         navSignature = AnyHashable(state)
         navigationItem.title = state.searching ? String(localized: "搜索歌单内歌曲") : ""
+        if state.selecting {
+            selectButton.title = String(localized: "完成")
+            selectButton.style = .done
+            navigationItem.rightBarButtonItems = [selectButton]
+            return
+        }
+        selectButton.title = String(localized: "选择")
+        selectButton.style = .plain
         var items: [UIBarButtonItem] = []
         if state.more {
             let find = UIAction(title: String(localized: "在歌单内查找"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
@@ -338,7 +369,117 @@ final class PlaylistDetailViewController: UIViewController {
             retry.accessibilityLabel = String(localized: "重试")
             items.append(retry)
         }
+        if state.canSelect { items.append(selectButton) }
         navigationItem.rightBarButtonItems = items
+    }
+
+    // MARK: Selection
+
+    private var selectedTracks: [Track] {
+        content.tracks.filter { selectedIDs.contains($0.id) }
+    }
+
+    private func toggleSelecting() {
+        isSelecting.toggle()
+        if isSelecting {
+            list.isSelecting = true
+            if showSearch { setSearch(false) }
+        } else {
+            list.isSelecting = false
+        }
+        selectedIDs = list.selectedTrackIDs
+        topSignature = nil
+        navSignature = nil
+        render()
+    }
+
+    private func exitSelection() {
+        guard isSelecting else { return }
+        isSelecting = false
+        list.isSelecting = false
+        selectedIDs = []
+        topSignature = nil
+        navSignature = nil
+        render()
+    }
+
+    private func selectionChanged(_ ids: Set<Int>) {
+        selectedIDs = ids
+        topSignature = nil
+        render()
+    }
+
+    private func toggleSelectAll() {
+        let ids = Set(content.filteredTracks.map(\.id))
+        if !ids.isEmpty && selectedIDs == ids {
+            list.setSelectedTrackIDs([])
+        } else {
+            list.setSelectedTrackIDs(ids)
+        }
+    }
+
+    private func playSelectedNext() {
+        let tracks = selectedTracks
+        guard !tracks.isEmpty else { return }
+        PlayerService.shared.addToPlayNext(tracks)
+        exitSelection()
+    }
+
+    private func queueSelectedAtEnd() {
+        let tracks = selectedTracks
+        guard !tracks.isEmpty else { return }
+        PlayerService.shared.addToQueueEnd(tracks)
+        exitSelection()
+    }
+
+    private func presentAddToPlaylistSheet() {
+        let tracks = selectedTracks
+        guard !tracks.isEmpty else { return }
+        let root = AddTracksToPlaylistSheet(tracks: tracks).environmentObject(AccountStore.shared)
+        let host = UIHostingController(rootView: root)
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        topmostPresented.present(host, animated: true)
+    }
+
+    private func selectionHeader(count: Int, allSelected: Bool) -> UIView {
+        let label = UILabel()
+        label.text = String(localized: "已选择 \(count) 首")
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabel
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let toggle = Self.selectionButton(allSelected ? String(localized: "取消全选") : String(localized: "全选")) { [weak self] in
+            self?.toggleSelectAll()
+        }
+        let next = Self.selectionButton(String(localized: "下一首")) { [weak self] in self?.playSelectedNext() }
+        let end = Self.selectionButton(String(localized: "队尾")) { [weak self] in self?.queueSelectedAtEnd() }
+        let collect = Self.selectionButton(String(localized: "添加到歌单")) { [weak self] in self?.presentAddToPlaylistSheet() }
+        next.isEnabled = count > 0
+        end.isEnabled = count > 0
+        collect.isEnabled = count > 0
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [label, spacer, toggle, next, end, collect])
+        row.spacing = 10
+        row.alignment = .center
+        return row
+    }
+
+    private static func selectionButton(_ title: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.borderless()
+        config.title = title
+        config.baseForegroundColor = NativeTheme.accent
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = .systemFont(ofSize: 12.5, weight: .medium)
+            return attributes
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
     }
 
     // MARK: Search

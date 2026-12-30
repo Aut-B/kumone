@@ -75,6 +75,7 @@ struct DestinationLink<Label: View>: View {
             // 带 toolbar Menu 的详情页就闪退。
             ImportedPlaylistDetailView(playlist: playlist)
                 .environmentObject(PlayerService.shared)
+                .environmentObject(AccountStore.shared)
         } else {
             EmptyView()
         }

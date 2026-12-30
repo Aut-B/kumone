@@ -39,15 +39,23 @@ enum DestinationControllers {
             return PodcastRadioViewController(radioID: id)
         case .localPlaylist(let playlist):
             #if os(iOS)
-            return UIHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist).environmentObject(PlayerService.shared))
+            return UIHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist)
+                .environmentObject(PlayerService.shared)
+                .environmentObject(AccountStore.shared))
             #else
-            return NSHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist).environmentObject(PlayerService.shared))
+            return NSHostingController(rootView: ImportedPlaylistDetailView(playlist: playlist)
+                .environmentObject(PlayerService.shared)
+                .environmentObject(AccountStore.shared))
             #endif
         case .plugins:
             #if os(iOS)
-            return UIHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
+            return UIHostingController(rootView: PluginsRootView()
+                .environmentObject(PlayerService.shared)
+                .environmentObject(AccountStore.shared))
             #else
-            return NSHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
+            return NSHostingController(rootView: PluginsRootView()
+                .environmentObject(PlayerService.shared)
+                .environmentObject(AccountStore.shared))
             #endif
         case .unifiedShortVideo:
             #if os(iOS)

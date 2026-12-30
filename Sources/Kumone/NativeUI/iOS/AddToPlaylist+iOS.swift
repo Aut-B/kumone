@@ -6,6 +6,7 @@
 //
 //     AddToPlaylistController.present(tracks: [track], from: someViewController)
 import Combine
+import SwiftUI
 import UIKit
 
 final class AddToPlaylistController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate {
@@ -21,13 +22,17 @@ final class AddToPlaylistController: UIViewController, UITableViewDataSource, UI
     static func present(tracks: [Track], from presenter: UIViewController,
                         style: UIUserInterfaceStyle = .unspecified) {
         guard !tracks.isEmpty else { return }
-        let navigation = UINavigationController(rootViewController: AddToPlaylistController(tracks: tracks))
-        navigation.overrideUserInterfaceStyle = style
-        if let sheet = navigation.sheetPresentationController {
+        // 单首/播放页/长按菜单统一走三栏 sheet（网易云歌单 + 本地歌单 + 新建），
+        // 与歌单页多选的「添加到歌单」同一入口。
+        let root = AddTracksToPlaylistSheet(tracks: tracks)
+            .environmentObject(AccountStore.shared)
+        let host = UIHostingController(rootView: root)
+        host.overrideUserInterfaceStyle = style
+        if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
         }
-        presenter.topmostPresented.present(navigation, animated: true)
+        presenter.topmostPresented.present(host, animated: true)
     }
 
     init(tracks: [Track]) {

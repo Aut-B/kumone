@@ -192,7 +192,9 @@ final class IOSPhoneShellController: UIViewController, UITabBarControllerDelegat
         case .fm: return FMViewController()
         case .search: return SearchViewController(query: "")
         case .library: return IOSLibraryViewController()
-        case .plugins: return UIHostingController(rootView: PluginsRootView().environmentObject(PlayerService.shared))
+        case .plugins: return UIHostingController(rootView: PluginsRootView()
+            .environmentObject(PlayerService.shared)
+            .environmentObject(AccountStore.shared))
         }
     }
 
