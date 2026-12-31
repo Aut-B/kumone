@@ -217,8 +217,20 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
         select(sidebarItem(for: item))
     }
 
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+    // iOS 16 calls the plural variant; iOS 15 (6S) only calls the single-item one below.
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: indexPaths)
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemAt indexPath: IndexPath,
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: [indexPath])
+    }
+
+    private func contextMenuConfiguration(at indexPaths: [IndexPath]) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
               case .playlist(let id, _) = dataSource.itemIdentifier(for: indexPath),
               let playlist = playlists[id] else { return nil }

@@ -208,8 +208,20 @@ final class NowPlayingQueueListView: UIView, UICollectionViewDelegate {
         player.jumpToUpcoming(at: index, matching: trackID)
     }
 
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+    // iOS 16 calls the plural variant; iOS 15 (6S) only calls the single-item one below.
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: indexPaths)
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemAt indexPath: IndexPath,
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: [indexPath])
+    }
+
+    private func contextMenuConfiguration(at indexPaths: [IndexPath]) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
               case .upcoming(let index, let trackID) = dataSource.itemIdentifier(for: indexPath),
               upcoming.indices.contains(index) else { return nil }

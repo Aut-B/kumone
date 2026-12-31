@@ -647,8 +647,20 @@ final class CommentListController: UIViewController, UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool { false }
 
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+    // iOS 16 calls the plural variant; iOS 15 (6S) only calls the single-item one below.
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: indexPaths)
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                        contextMenuConfigurationForItemAt indexPath: IndexPath,
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenuConfiguration(at: [indexPath])
+    }
+
+    private func contextMenuConfiguration(at indexPaths: [IndexPath]) -> UIContextMenuConfiguration? {
         guard indexPaths.count == 1, let item = dataSource.itemIdentifier(for: indexPaths[0]),
               let comment = comments[item] else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
